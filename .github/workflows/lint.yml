@@ -1,0 +1,79 @@
+name: lint
+
+on:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  FEATURES: ""
+
+jobs:
+  lint:
+    name: fmt, clippy, docs, deny
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          path: ${{ github.event.repository.name }}
+          persist-credentials: false
+
+      - name: Checkout unpublished roundly crates
+        env:
+          PRIVATE_REPOS_TOKEN: ${{ secrets.PRIVATE_REPOS_TOKEN }}
+          SECRETS: ${{ toJSON(secrets) }}
+        # Only the DEPLOY_KEY_* entries reach the script; the rest of the secrets go first.
+        run: |
+          DEPLOY_KEYS="$(jq -c 'with_entries(select(.key | startswith("DEPLOY_KEY_")))' <<<"$SECRETS")"
+          unset SECRETS
+          export DEPLOY_KEYS
+          bash ${{ github.event.repository.name }}/.github/scripts/checkout-siblings.sh ${{ github.event.repository.name }}
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ github.event.repository.name }}
+
+      - name: Check formatting
+        working-directory: ${{ github.event.repository.name }}
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        working-directory: ${{ github.event.repository.name }}
+        run: cargo clippy --workspace --all-targets --features "$FEATURES" -- -D warnings
+
+      - name: Docs
+        working-directory: ${{ github.event.repository.name }}
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --workspace --no-deps --features "$FEATURES"
+
+      - name: Licenses, advisories and sources
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          manifest-path: ${{ github.event.repository.name }}/Cargo.toml
+          command: check advisories licenses sources
+
+  secrets:
+    name: gitleaks (every commit)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Scan for secrets
+        env:
+          GITLEAKS_VERSION: 8.30.1
+        run: |
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" | tar -xz gitleaks
+          ./gitleaks git --redact --no-banner --log-opts="--all" --exit-code 1 .
