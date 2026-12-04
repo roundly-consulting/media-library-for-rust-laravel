@@ -18,6 +18,7 @@ All notable changes to `media-library-for-rust-laravel` are documented in this f
 - `media:*` commands, events, the `GenerateVariantsJob`, the `media_library()` helper and `MediaLibraryFake`.
 - `trash` / `restore` and `Media::not_trashed()` / `only_trashed()`; trashed rows leave every read PHP's soft-delete scope covers.
 - `srcset` and `responsive_image`, the `UrlGenerator` and `DeduplicationScope` seams, and `ModelMedia::delete`.
+- `HasMedia::register_media_buckets_with`: buckets built from the application's settings, in `register`.
 
 ### Changed
 
@@ -38,3 +39,4 @@ All notable changes to `media-library-for-rust-laravel` are documented in this f
 - A rolled-back `replace` keeps the old bytes; adoption and disk sources read with the size cap enforced.
 - Base64 input with line breaks or without padding is accepted; the size cap is checked before decoding.
 - The fake refuses what the manager refuses.
+- `responsive_widths(None)` no longer panics outside an application: the config ladder is read when the variants are resolved.

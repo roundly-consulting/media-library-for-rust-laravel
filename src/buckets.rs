@@ -32,6 +32,7 @@ pub struct MediaBucket {
     fallback_url: Option<String>,
     fallback_path: Option<String>,
     responsive_widths: Option<Vec<u32>>,
+    responsive_ladder: bool,
     responsive_format: Option<crate::variants::Format>,
     variants: VariantRegistrar,
 }
@@ -184,27 +185,30 @@ impl MediaBucket {
         self.fallback_path.as_deref()
     }
 
-    /// Generates responsive variants at `widths` (`None`: the config's ladder).
+    /// Generates responsive variants at `widths` (`None`: the config's ladder, read when the
+    /// variants are resolved, so building the bucket needs no application).
     #[must_use]
     pub fn responsive_widths(mut self, widths: Option<Vec<u32>>) -> Self {
-        let widths = widths.unwrap_or_else(|| laravel::config().section::<MediaConfig>().responsive_widths());
-        let mut clean: Vec<u32> = Vec::new();
-        for width in widths {
-            if width > 0 && !clean.contains(&width) {
-                clean.push(width);
-            }
-        }
-        self.responsive_widths = Some(clean);
+        let Some(widths) = widths else {
+            self.responsive_widths = None;
+            self.responsive_ladder = true;
+            return self;
+        };
+        self.responsive_ladder = false;
+        self.responsive_widths = Some(clean_widths(widths));
         self
     }
 
-    /// The responsive widths, ascending, when the bucket has them.
+    /// The responsive widths, ascending, when the bucket has them. The config's ladder is read
+    /// from the running application, or the default ladder outside one.
     pub fn responsive_widths_list(&self) -> Option<Vec<u32>> {
-        self.responsive_widths.as_ref().map(|widths| {
-            let mut widths = widths.clone();
-            widths.sort_unstable();
-            widths
-        })
+        let mut widths = if self.responsive_ladder {
+            clean_widths(config_ladder())
+        } else {
+            self.responsive_widths.clone()?
+        };
+        widths.sort_unstable();
+        Some(widths)
     }
 
     pub(crate) fn responsive_widths_inner(&self) -> Option<Vec<u32>> {
@@ -326,6 +330,29 @@ impl MediaBucket {
     }
 }
 
+/// Positive widths, first occurrence kept.
+fn clean_widths(widths: Vec<u32>) -> Vec<u32> {
+    let mut clean: Vec<u32> = Vec::new();
+    for width in widths {
+        if width > 0 && !clean.contains(&width) {
+            clean.push(width);
+        }
+    }
+    clean
+}
+
+/// The running application's ladder (`MEDIA_RESPONSIVE_WIDTHS`), or the default one outside an
+/// application.
+fn config_ladder() -> Vec<u32> {
+    laravel::context::Context::current()
+        .and_then(|_| {
+            laravel::config()
+                .get::<MediaConfig>()
+                .map(MediaConfig::responsive_widths)
+        })
+        .unwrap_or_else(|| crate::config::DEFAULT_RESPONSIVE_WIDTHS.to_vec())
+}
+
 /// The buckets a host model registers.
 #[derive(Debug, Clone, Default)]
 pub struct MediaBuckets {
@@ -369,6 +396,14 @@ pub trait HasMedia: Model + Send + Sync {
     /// Registers the model's buckets.
     fn register_media_buckets(buckets: &mut MediaBuckets) {
         let _ = buckets;
+    }
+
+    /// Registers the model's buckets from the application's settings. The provider calls it once
+    /// the configuration is final (in `register`), so a bucket may depend on the host's or a
+    /// package's own section; the default calls [`register_media_buckets`](Self::register_media_buckets).
+    fn register_media_buckets_with(buckets: &mut MediaBuckets, config: &laravel::config::Config) {
+        let _ = config;
+        Self::register_media_buckets(buckets);
     }
 
     /// Registers variants for every bucket (limit one with `perform_on_buckets`).
@@ -439,10 +474,21 @@ impl std::fmt::Debug for ModelDefinition {
 }
 
 impl ModelDefinition {
-    /// The definition of `M`.
+    /// The definition of `M`, without the application's settings.
     pub fn of<M: HasMedia>() -> Self {
         let mut buckets = MediaBuckets::default();
         M::register_media_buckets(&mut buckets);
+        Self::with_buckets::<M>(buckets)
+    }
+
+    /// The definition of `M`, with its buckets built from `config`.
+    pub fn configured<M: HasMedia>(config: &laravel::config::Config) -> Self {
+        let mut buckets = MediaBuckets::default();
+        M::register_media_buckets_with(&mut buckets, config);
+        Self::with_buckets::<M>(buckets)
+    }
+
+    fn with_buckets<M: HasMedia>(buckets: MediaBuckets) -> Self {
         let mut variants = VariantRegistrar::new();
         M::register_media_variants(&mut variants);
         Self {
@@ -491,7 +537,12 @@ pub struct ModelRegistry {
 impl ModelRegistry {
     /// Registers `M`.
     pub fn register<M: HasMedia>(&mut self) {
-        self.models.insert(M::META.morph, ModelDefinition::of::<M>());
+        self.insert(ModelDefinition::of::<M>());
+    }
+
+    /// Registers a definition (replacing one with the same morph name).
+    pub fn insert(&mut self, definition: ModelDefinition) {
+        self.models.insert(definition.morph, definition);
     }
 
     /// The model stored under `morph`.

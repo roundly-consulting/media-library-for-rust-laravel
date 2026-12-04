@@ -658,6 +658,9 @@ pub(crate) fn parse_remote_headers(raw: &str) -> Result<RemoteHeaders, String> {
     Ok(RemoteHeaders { headers, problem: None })
 }
 
+/// The responsive ladder `MEDIA_RESPONSIVE_WIDTHS` defaults to.
+pub(crate) const DEFAULT_RESPONSIVE_WIDTHS: [u32; 5] = [320, 640, 960, 1280, 1920];
+
 /// The current application's media config.
 pub(crate) fn current() -> MediaConfig {
     laravel::config().section::<MediaConfig>().clone()

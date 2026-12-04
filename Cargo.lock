@@ -4556,7 +4556,23 @@ name = "approvals-for-rust-laravel"
 version = "0.1.0"
 
 [[patch.unused]]
+name = "attributes-for-rust-laravel"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "certificates-for-rust-laravel"
+version = "0.1.0"
+
+[[patch.unused]]
 name = "connections-for-rust-laravel"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "coupons-for-rust-laravel"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "credits-for-rust-laravel"
 version = "0.1.0"
 
 [[patch.unused]]
@@ -4569,6 +4585,14 @@ version = "0.1.0"
 
 [[patch.unused]]
 name = "enums-for-rust-laravel-macros"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "http-client-rate-limits-for-rust-laravel"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "jwt-for-rust-laravel"
 version = "0.1.0"
 
 [[patch.unused]]
@@ -4600,7 +4624,27 @@ name = "options-for-rust-laravel"
 version = "0.1.0"
 
 [[patch.unused]]
+name = "passkeys-for-rust-laravel"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "qr-for-rust-laravel"
+version = "0.1.0"
+
+[[patch.unused]]
 name = "query-builder-for-rust-laravel"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "refresh-tokens-for-rust-laravel"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "reports-for-rust-laravel"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "requests-for-rust-laravel"
 version = "0.1.0"
 
 [[patch.unused]]
@@ -4608,5 +4652,21 @@ name = "safe-fetch-for-rust-laravel"
 version = "0.1.0"
 
 [[patch.unused]]
+name = "sentinel-for-rust-laravel"
+version = "0.1.0"
+
+[[patch.unused]]
 name = "sluggable-for-rust-laravel"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "trading-analytics-for-rust-laravel"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "translatable-for-rust-laravel"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "two-factor-for-rust-laravel"
 version = "0.1.0"

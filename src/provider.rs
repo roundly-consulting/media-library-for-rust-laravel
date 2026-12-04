@@ -7,7 +7,7 @@ use laravel::foundation::ServiceProvider;
 use laravel::http::middleware::ValidateSignature;
 use package_toolkit_for_rust_laravel::translation;
 
-use crate::buckets::{HasMedia, ModelRegistry};
+use crate::buckets::{HasMedia, ModelDefinition, ModelRegistry};
 use crate::{MediaConfig, MediaLibraryApi, MediaLibraryManager, NAMESPACE};
 
 static LANG: Embedded = laravel::embed!("resources/lang");
@@ -22,14 +22,15 @@ laravel::db::migrations!(fn migrations = "database/migrations");
 /// ```
 #[derive(Debug, Clone, Default)]
 pub struct MediaLibraryServiceProvider {
-    models: ModelRegistry,
+    models: Vec<fn(&Config) -> ModelDefinition>,
 }
 
 impl MediaLibraryServiceProvider {
-    /// Registers `M` as a media owner, so its buckets and variants apply to its media.
+    /// Registers `M` as a media owner, so its buckets and variants apply to its media. Its
+    /// buckets are built in `register`, once the configuration is final.
     #[must_use]
     pub fn model<M: HasMedia>(mut self) -> Self {
-        self.models.register::<M>();
+        self.models.push(ModelDefinition::configured::<M>);
         self
     }
 }
@@ -43,7 +44,11 @@ impl ServiceProvider for MediaLibraryServiceProvider {
     fn register(&self, app: &mut Registrar) {
         app.discover(env!("CARGO_CRATE_NAME"));
         translation::register(NAMESPACE, &LANG);
-        app.instance(self.models.clone());
+        let mut models = ModelRegistry::default();
+        for definition in &self.models {
+            models.insert(definition(app.config()));
+        }
+        app.instance(models);
         app.instance_as(Arc::new(MediaLibraryManager) as Arc<dyn MediaLibraryApi>);
         let config = app.config().section::<MediaConfig>().clone();
         if config.run_migrations {
