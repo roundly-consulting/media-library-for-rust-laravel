@@ -1,62 +1,103 @@
 //! The README's usage example, run as written.
 
-use std::sync::Arc;
+mod common;
 
+use laravel::model::{create, model};
+use laravel::storage;
 use laravel::testing::prelude::*;
-use package_template_for_rust_laravel::{
-    PackageTemplateApi, PackageTemplateFake, PackageTemplateServiceProvider, package_template,
+use media_library_for_rust_laravel::data::AddMedia;
+use media_library_for_rust_laravel::{
+    Fit, Format, HasMedia, MediaBucket, MediaBuckets, MediaError, MediaLibraryServiceProvider, Variant,
 };
-use package_toolkit_for_rust_laravel::locale;
+
+/// The README's host model.
+#[model(table = "users")]
+pub struct User {
+    /// The key.
+    pub id: i64,
+    /// The name.
+    pub name: String,
+}
+
+impl HasMedia for User {
+    fn register_media_buckets(buckets: &mut MediaBuckets) {
+        buckets.add(
+            MediaBucket::new("avatar")
+                .single_file() // a new upload replaces the old one
+                .accepts_mime_types(["image/jpeg", "image/png", "image/webp"])
+                .register_variants(|variants| {
+                    variants.add(
+                        Variant::new("thumb")
+                            .fit(Fit::Crop)
+                            .width(120)
+                            .height(120)
+                            .format(Format::Webp),
+                    );
+                }),
+        );
+    }
+}
 
 fn create() -> Application {
-    testing_for_rust_laravel::app::configure(env!("CARGO_MANIFEST_DIR"), PackageTemplateServiceProvider).create()
+    testing_for_rust_laravel::app::configure(
+        env!("CARGO_MANIFEST_DIR"),
+        MediaLibraryServiceProvider::default().model::<User>(),
+    )
+    .with_envs(common::database())
+    .with_migrations(common::host_migrations())
+    .refresh_database()
+    .create()
 }
 
-fn create_repeating() -> Application {
-    testing_for_rust_laravel::app::configure(env!("CARGO_MANIFEST_DIR"), PackageTemplateServiceProvider)
-        .with_envs([("PACKAGE_TEMPLATE_REPEAT", "2")])
-        .create()
-}
+struct Upload(std::path::PathBuf);
 
-#[laravel::test(app = create)]
-async fn the_readme_example_works(app: Application) -> laravel::Result<()> {
-    let _ = &app;
-    assert_eq!(package_template().await?.greet("Ada").await?, "Hello, Ada!");
-
-    locale::set("sk");
-    assert_eq!(package_template().await?.greet("Ada").await?, "Ahoj, Ada!");
-    Ok(())
-}
-
-#[laravel::test(app = create_repeating)]
-async fn the_greeting_repeats_as_configured(app: Application) -> laravel::Result<()> {
-    let _ = &app;
-    assert_eq!(package_template().await?.greet("Ada").await?, "Hello, Ada! Hello, Ada!");
-    Ok(())
+impl Upload {
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
 }
 
 #[laravel::test(app = create)]
-async fn the_fake_records_calls(app: Application) -> laravel::Result<()> {
-    let fake = Arc::new(PackageTemplateFake::default());
-    app.swap_as(fake.clone() as Arc<dyn PackageTemplateApi>);
-    fake.assert_nothing_greeted();
+async fn the_readme_example_works(_app: Application) -> laravel::Result<()> {
+    let disk = storage::fake("public")?;
+    let user = create!(User { name: "Ada" }).await?;
+    let directory = std::env::temp_dir().join(format!("media-readme-{}", laravel::str::uuid()));
+    std::fs::create_dir_all(&directory)?;
+    let upload = Upload(directory.join("ada.png"));
+    std::fs::write(upload.path(), common::png(300, 200))?;
 
-    assert_eq!(package_template().await?.greet("Ada").await?, "greeted Ada");
-    fake.assert_greeted("Ada");
-    assert_eq!(fake.greeted(), vec!["Ada".to_owned()]);
+    // The README's example:
+    let avatar = user.media();
+
+    let media = avatar
+        .add(AddMedia::from_path(upload.path()).to_bucket("avatar"))
+        .await?; // validated, stored, thumb rendered
+
+    let original = avatar.url("avatar", "").await?; // the original's URL
+    let thumb = avatar.url("avatar", "thumb").await?; // the 120×120 WebP variant
+    let placeholder = media.placeholder_data_uri(); // a tiny blur-up image to show while it loads
+
+    assert!(original.ends_with(&media.original_path()), "{original}");
+    assert!(
+        std::path::Path::new(&thumb)
+            .extension()
+            .is_some_and(|ext| ext == "webp"),
+        "{thumb}"
+    );
+    assert!(placeholder.is_some_and(|uri| uri.starts_with("data:image/png;base64,")));
+    let rendered = media.variant_path("thumb").unwrap_or_default();
+    let (width, height) =
+        image::load_from_memory(&disk.get(&rendered).await?).map_or((0, 0), |image| (image.width(), image.height()));
+    assert_eq!((width, height), (120, 120));
+
+    avatar.clear("avatar").await?; // delete the media and its files
+    disk.assert_missing(&media.original_path()).await;
+    disk.assert_missing(&rendered).await;
+
+    let refused = avatar
+        .add(AddMedia::from_bytes(common::pdf(), "cv.pdf").to_bucket("avatar"))
+        .await;
+    assert!(matches!(refused, Err(MediaError::FileUnacceptableForBucket { .. })));
+    std::fs::remove_dir_all(&directory)?;
     Ok(())
-}
-
-#[test]
-#[should_panic(expected = "wasn't greeted")]
-fn the_fake_fails_on_a_missing_call() {
-    PackageTemplateFake::default().assert_greeted("Ada");
-}
-
-#[test]
-#[should_panic(expected = "PACKAGE_TEMPLATE_REPEAT")]
-fn an_out_of_range_setting_stops_the_app() {
-    let _ = testing_for_rust_laravel::app::configure(env!("CARGO_MANIFEST_DIR"), PackageTemplateServiceProvider)
-        .with_envs([("PACKAGE_TEMPLATE_REPEAT", "9")])
-        .create();
 }

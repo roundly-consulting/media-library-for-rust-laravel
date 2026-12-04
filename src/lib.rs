@@ -1,39 +1,74 @@
-//! Package Template for Laravel Rust.
+//! Media Library for Laravel Rust: files on host models, with buckets, image variants,
+//! placeholders, deduplication, direct uploads and an SSRF-guarded remote fetcher.
 //!
 //! The public API comes in three layers that run the same code:
 //!
-//! - [`package_template()`]: the facade stand-in, resolving the [`PackageTemplateApi`] contract
-//!   from the container (a test can swap in [`PackageTemplateFake`]);
-//! - [`PackageTemplateManager`]: the contract's implementation, for dependency injection;
+//! - [`media_library()`]: the facade stand-in, resolving the [`MediaLibraryApi`] contract
+//!   from the container (a test can swap in [`MediaLibraryFake`]);
+//! - [`MediaLibraryManager`]: the contract's implementation, for dependency injection;
 //! - [`actions`]: the use cases themselves.
 //!
-//! Register [`PackageTemplateServiceProvider`] in your application:
+//! Register [`MediaLibraryServiceProvider`] in your application, with the host models that own
+//! media:
 //!
 //! ```ignore
 //! Application::configure().with_providers(|providers| {
-//!     providers.add(package_template_for_rust_laravel::PackageTemplateServiceProvider);
+//!     providers.add(MediaLibraryServiceProvider::default().model::<Post>());
 //! });
 //! ```
 
 use laravel::container::Inject;
 
 pub mod actions;
+mod buckets;
+pub mod commands;
 mod config;
 mod contract;
+pub mod data;
+mod error;
+mod events;
 mod fake;
+mod handles;
+pub mod http;
+pub mod imaging;
+pub mod jobs;
 mod manager;
+mod models;
 mod provider;
+pub mod remote;
+mod rules;
+pub mod support;
+mod variants;
 
-pub use config::PackageTemplateConfig;
-pub use contract::PackageTemplateApi;
-pub use fake::PackageTemplateFake;
-pub use manager::PackageTemplateManager;
-pub use provider::PackageTemplateServiceProvider;
+pub use buckets::{HasMedia, MediaBucket, MediaBuckets, ModelDefinition, ModelRegistry};
+pub use config::{ChecksumAlgorithm, DeduplicateScope, ImageDriverName, Limit, MediaConfig, RemoteHeaders};
+pub use contract::MediaLibraryApi;
+pub use error::{
+    BucketRejection, IncompleteReason, MediaError, RemoteFetchFailed, RemoteFetchReason, TargetMismatch, VariantProblem,
+};
+pub use events::{
+    DirectUploadHasBeenAdopted, DirectUploadHasBeenRejected, DraftMediaHasBeenBound, MediaHasBeenAdded,
+    MediaHasBeenDeleted, MediaHasBeenMoved, MediaHasBeenReplaced, VariantHasBeenGenerated, VariantsHaveBeenDeleted,
+    VariantsHaveBeenGenerated,
+};
+pub use fake::{MediaLibraryFake, Recorded};
+pub use handles::ModelMedia;
+pub use manager::MediaLibraryManager;
+pub use models::{Media, MediaFactory, MediaUpload, MediaUploadFactory};
+pub use package_toolkit_for_rust_laravel::reference::ModelRef;
+pub use provider::MediaLibraryServiceProvider;
+pub use rules::SafeRemoteUrl;
+pub use support::urls::TemporaryUrlOptions;
+pub use variants::{Fit, Format, Manipulations, Variant, VariantRegistrar};
 
-/// The translation namespace: `package-template::messages.greeting`.
-pub const NAMESPACE: &str = "package-template";
+/// The translation namespace: `media::validation.remote_url`.
+pub const NAMESPACE: &str = "media";
 
 /// The package's API, as registered in the container: the manager, or a fake in tests.
-pub async fn package_template() -> laravel::Result<Inject<dyn PackageTemplateApi>> {
-    laravel::resolve::<dyn PackageTemplateApi>().await
+///
+/// # Errors
+///
+/// When the provider isn't registered.
+pub async fn media_library() -> laravel::Result<Inject<dyn MediaLibraryApi>> {
+    laravel::resolve::<dyn MediaLibraryApi>().await
 }

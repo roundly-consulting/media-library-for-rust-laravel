@@ -1,0 +1,256 @@
+//! The artisan-style commands: the PHP twin's names, arguments and options.
+
+use futures_util::StreamExt;
+use laravel::console::{Console, command};
+
+use crate::data::{Integrity, VariantSizeBackfill};
+use crate::models::Media;
+use crate::support::{storage, stored_files};
+
+fn ids(value: Option<&str>) -> Vec<i64> {
+    value
+        .unwrap_or_default()
+        .split(',')
+        .filter_map(|id| id.trim().parse().ok())
+        .collect()
+}
+
+/// The media a command works on, a chunk at a time after `after`.
+async fn chunk(model: Option<&str>, ids: &[i64], after: i64, size: u64) -> laravel::Result<Vec<Media>> {
+    let mut query = Media::query().filter(Media::id.gt(after));
+    if let Some(model) = model.filter(|model| !model.is_empty()) {
+        query = query.filter(Media::model_type.eq(model));
+    }
+    if !ids.is_empty() {
+        query = query.filter(Media::id.is_in(ids.to_vec()));
+    }
+    query.order_by(Media::id).limit(size).get().await
+}
+
+/// Regenerate media variants.
+#[command("media:regenerate")]
+pub async fn regenerate(
+    /// Optional morph name to limit to.
+    model: Option<String>,
+    /// Comma-separated media ids to limit to.
+    #[arg(long)]
+    ids: Option<String>,
+    /// Comma-separated variant names to regenerate.
+    #[arg(long)]
+    only: Option<String>,
+    /// Regenerate variants even if already generated.
+    #[arg(long)]
+    force: bool,
+    console: &mut Console,
+) -> laravel::Result<()> {
+    let ids = self::ids(ids.as_deref());
+    let only: Vec<String> = only
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let library = crate::media_library().await?;
+    let (mut after, mut regenerated) = (0, 0_u64);
+    loop {
+        let media = chunk(model.as_deref(), &ids, after, 200).await?;
+        let Some(last) = media.last() else { break };
+        after = last.id;
+        for media in media {
+            if !library.regenerate(media, only.clone(), force).await?.is_empty() {
+                regenerated += 1;
+            }
+        }
+    }
+    console.success(format!("Regenerated variants for {regenerated} media."));
+    Ok(())
+}
+
+/// Remove orphaned variant files, leaving soft-deleted media untouched.
+#[command("media:clean")]
+pub async fn clean(console: &mut Console) -> laravel::Result<()> {
+    let (mut after, mut removed) = (0, 0_u64);
+    loop {
+        let media = chunk(None, &[], after, 200).await?;
+        let Some(last) = media.last() else { break };
+        after = last.id;
+        for media in &media {
+            removed += clean_variants(media).await?;
+        }
+    }
+    console.info(format!("Removed {removed} orphaned variant file(s)."));
+    Ok(())
+}
+
+async fn clean_variants(media: &Media) -> laravel::Result<u64> {
+    let directory = media.variants_directory().trim_end_matches('/').to_owned();
+    let mut disks = vec![media.variants_disk.clone().unwrap_or_else(|| media.disk.clone())];
+    for (_, record) in media.generated_variant_records() {
+        if !disks.contains(&record.disk) {
+            disks.push(record.disk);
+        }
+    }
+    let mut removed = 0;
+    for disk in disks {
+        let Ok(storage) = storage::disk(&disk) else { continue };
+        if !storage.directory_exists(&directory).await.unwrap_or(false) {
+            continue;
+        }
+        let expected: Vec<String> = media
+            .generated_variant_records()
+            .into_iter()
+            .filter(|(_, record)| record.disk == disk)
+            .filter_map(|(name, _)| media.variant_path(&name))
+            .collect();
+        let mut files = storage.files(&directory);
+        let mut candidates = Vec::new();
+        while let Some(Ok(file)) = files.next().await {
+            if !expected.contains(&file) {
+                candidates.push(file);
+            }
+        }
+        for file in candidates {
+            if !stored_files::is_referenced_by_others(&disk, &file, None).await? {
+                stored_files::delete_quietly(&disk, &file).await;
+                removed += 1;
+            }
+        }
+    }
+    Ok(removed)
+}
+
+/// Delete every media in a bucket, with its files.
+#[command("media:clear")]
+pub async fn clear(
+    /// Optional morph name; omit or "" for global media.
+    model: Option<String>,
+    /// The bucket to clear.
+    #[arg(default_value = "default")]
+    bucket: String,
+    console: &mut Console,
+) -> laravel::Result<()> {
+    let library = crate::media_library().await?;
+    let mut query = Media::query().filter(Media::bucket_name.eq(bucket.as_str()));
+    query = match model.as_deref().filter(|model| !model.is_empty()) {
+        Some(model) => query.filter(Media::model_type.eq(model)),
+        None => query
+            .filter(Media::model_type.is_null())
+            .filter(Media::draft_token.is_null()),
+    };
+    let media = query.get().await?;
+    for media in &media {
+        library.delete(media).await?;
+    }
+    console.info(format!("Cleared {} media from bucket `{bucket}`.", media.len()));
+    Ok(())
+}
+
+/// Delete expired draft media and their files.
+#[command("media:prune-drafts")]
+pub async fn prune_drafts(console: &mut Console) -> laravel::Result<()> {
+    let pruned = crate::media_library().await?.prune_drafts().await?;
+    console.info(format!("Pruned {pruned} expired draft(s)."));
+    Ok(())
+}
+
+/// Expire stale direct-upload tickets and delete leftover staged objects.
+#[command("media:prune-uploads")]
+pub async fn prune_uploads(console: &mut Console) -> laravel::Result<()> {
+    let pruned = crate::media_library().await?.prune_uploads().await?;
+    console.info(format!("Pruned {pruned} direct upload(s)."));
+    Ok(())
+}
+
+/// Verify stored media against their checksum baselines.
+#[command("media:verify")]
+pub async fn verify(
+    /// Optional morph name to limit to.
+    model: Option<String>,
+    /// Comma-separated media ids to limit to.
+    #[arg(long)]
+    ids: Option<String>,
+    console: &mut Console,
+) -> laravel::Result<u8> {
+    let ids = self::ids(ids.as_deref());
+    let library = crate::media_library().await?;
+    let (mut after, mut checked, mut missing, mut mismatched) = (0, 0_u64, 0_u64, 0_u64);
+    loop {
+        let media = chunk(model.as_deref(), &ids, after, 200).await?;
+        let Some(last) = media.last() else { break };
+        after = last.id;
+        for media in &media {
+            checked += 1;
+            match library.verify(media).await? {
+                Integrity::Missing => {
+                    missing += 1;
+                    console.error(format!(
+                        "Missing: media #{} ({}) at {}:{}",
+                        media.id,
+                        media.uuid,
+                        media.disk,
+                        media.original_path()
+                    ));
+                }
+                Integrity::Mismatched => {
+                    mismatched += 1;
+                    console.error(format!("Checksum mismatch: media #{} ({})", media.id, media.uuid));
+                }
+                Integrity::Intact | Integrity::Unchecked => {}
+            }
+        }
+    }
+    if missing + mismatched == 0 {
+        console.info(format!("Verified {checked} media: all files present and intact."));
+        return Ok(0);
+    }
+    console.error(format!(
+        "Verified {checked} media: {missing} missing, {mismatched} mismatched."
+    ));
+    Ok(1)
+}
+
+/// Record the sizes of variants generated before sizes were recorded.
+#[command("media:backfill-variant-sizes")]
+pub async fn backfill_variant_sizes(
+    /// Optional morph name to limit to.
+    model: Option<String>,
+    /// Comma-separated media ids to limit to.
+    #[arg(long)]
+    ids: Option<String>,
+    /// Only media with an id greater than this (resume a previous run).
+    #[arg(long, default_value_t = 0)]
+    after: i64,
+    /// How many media to read per chunk.
+    #[arg(long, default_value_t = 500)]
+    chunk: u64,
+    /// Measure and report, but record nothing.
+    #[arg(long)]
+    dry_run: bool,
+    console: &mut Console,
+) -> laravel::Result<()> {
+    let ids = self::ids(ids.as_deref());
+    let library = crate::media_library().await?;
+    let mut total = VariantSizeBackfill::default();
+    let mut after = after;
+    loop {
+        let media = self::chunk(model.as_deref(), &ids, after, chunk.max(1)).await?;
+        let Some(last) = media.last() else { break };
+        after = last.id;
+        for media in &media {
+            let backfill = library.backfill_variant_sizes(media, dry_run).await?;
+            total.bytes += backfill.bytes;
+            total.recorded.extend(backfill.recorded);
+            total.unreadable.extend(backfill.unreadable);
+        }
+        console.line(format!("… up to media #{after}"));
+    }
+    let verb = if dry_run { "Would record" } else { "Recorded" };
+    console.info(format!(
+        "{verb} {} variant size(s), {} bytes; {} unreadable.",
+        total.recorded.len(),
+        total.bytes,
+        total.unreadable.len()
+    ));
+    Ok(())
+}
