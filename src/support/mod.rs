@@ -2,6 +2,7 @@
 
 pub mod checksum;
 pub mod file_names;
+pub mod responsive;
 pub mod sniff;
 pub(crate) mod storage;
 pub(crate) mod stored_files;

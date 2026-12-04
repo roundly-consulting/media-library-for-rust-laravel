@@ -20,7 +20,7 @@ use crate::events::{
 use crate::models::Media;
 use crate::support::{checksum, file_names, storage, stored_files};
 
-fn ensure_accepts_media(bucket: Option<&MediaBucket>, name: &str, media: &Media) -> Result<(), MediaError> {
+pub(crate) fn ensure_accepts_media(bucket: Option<&MediaBucket>, name: &str, media: &Media) -> Result<(), MediaError> {
     let dimensions = match (media.width, media.height) {
         (Some(width), Some(height)) => Some((
             u32::try_from(width).unwrap_or(u32::MAX),
@@ -52,7 +52,68 @@ fn not_found(media: &Media) -> MediaError {
     }
 }
 
-/// Deletes a media row and, after the commit, every file no other row shares.
+/// Trashes a media (the PHP twin's soft delete): it leaves every read, and keeps its files so a
+/// restore is lossless.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct TrashMedia;
+
+impl TrashMedia {
+    /// The action.
+    pub fn new() -> Self {
+        Self
+    }
+
+    /// Trashes `media`; a trashed one stays as it is.
+    ///
+    /// # Errors
+    ///
+    /// When a query fails.
+    pub async fn execute(&self, media: &Media) -> Result<Media, MediaError> {
+        let now = laravel::now().timestamp();
+        Media::query()
+            .filter(Media::id.eq(media.id))
+            .filter(Media::deleted_at.is_null())
+            .update()
+            .deleted_at(Some(now))
+            .updated_at(Some(now))
+            .await?;
+        fresh(media).await
+    }
+}
+
+/// Restores a trashed media.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RestoreMedia;
+
+impl RestoreMedia {
+    /// The action.
+    pub fn new() -> Self {
+        Self
+    }
+
+    /// Restores `media`; a live one stays as it is.
+    ///
+    /// # Errors
+    ///
+    /// When a query fails.
+    pub async fn execute(&self, media: &Media) -> Result<Media, MediaError> {
+        Media::query()
+            .filter(Media::id.eq(media.id))
+            .filter(!Media::deleted_at.is_null())
+            .update()
+            .deleted_at(None::<laravel::time::Timestamp>)
+            .updated_at(Some(laravel::now().timestamp()))
+            .await?;
+        fresh(media).await
+    }
+}
+
+async fn fresh(media: &Media) -> Result<Media, MediaError> {
+    Media::query().find(media.id).await?.ok_or_else(|| not_found(media))
+}
+
+/// Deletes a media row for good (the PHP twin's `forceDelete()`) and, after the commit, every
+/// file no other row shares.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct DeleteMedia;
 
@@ -446,7 +507,6 @@ impl ReplaceMedia {
         let file_name = renamed_for(&media.file_name, file_names::extension_of(&file.file_name).as_deref());
 
         let id = media.id;
-        let mut deleted: Option<(Media, Vec<String>, u64)> = None;
         let mut replaced = shared::transaction(async || {
             let Some(mut locked) = Media::query()
                 .filter(Media::id.eq(id))
@@ -459,16 +519,8 @@ impl ReplaceMedia {
             let old_disk = locked.disk.clone();
             let old_path = locked.original_path();
             let old_shared = stored_files::is_referenced_by_others(&old_disk, &old_path, Some(id)).await?;
-            let old_file_name = locked.file_name.clone();
-            let names: Vec<String> = locked
-                .generated_variant_records()
-                .into_iter()
-                .map(|(name, _)| name)
-                .collect();
-            let freed = stored_files::delete_variants(&locked).await;
-            if !names.is_empty() {
-                deleted = Some((locked.clone(), names, freed));
-            }
+            // The old variants go once this commits: a rollback restores their records.
+            release_variants_after_commit(locked.clone(), locked.generated_variant_records()).await?;
             let mut candidate = Media {
                 mime_type: file.mime_type.clone(),
                 extension: file_names::extension_of(&file_name),
@@ -498,13 +550,18 @@ impl ReplaceMedia {
             let path = if let Some(path) = path {
                 path
             } else {
-                let elsewhere = old_shared || file_name != old_file_name;
+                // Never over the old bytes: a rollback (this one or the host's) must find them
+                // where the restored row points. The old file goes after the commit.
                 candidate.path = None;
-                let target = if elsewhere {
-                    stored_files::free_path(&candidate, &candidate.disk, None).await?
-                } else {
-                    old_path.clone()
-                };
+                let mut target = stored_files::free_path(&candidate, &candidate.disk, None).await?;
+                if candidate.disk == old_disk && target == old_path {
+                    target = format!(
+                        "{}{}/{}",
+                        candidate.directory(),
+                        laravel::str::random(16).to_ascii_lowercase(),
+                        candidate.file_name
+                    );
+                }
                 storage::write(&candidate.disk, &target, file.bytes.clone()).await?;
                 target
             };
@@ -527,15 +584,6 @@ impl ReplaceMedia {
             Ok(locked)
         })
         .await?;
-        if let Some((before, variants, freed)) = deleted {
-            VariantsHaveBeenDeleted {
-                media: before,
-                variants,
-                freed_bytes: freed,
-            }
-            .dispatch()
-            .await?;
-        }
         let variants = if replaced.is_image() {
             buckets::variants_for(&replaced).await
         } else {
@@ -582,12 +630,19 @@ impl BindDraftMedia {
     ///
     /// `MediaOwnerNotSaved`, `DraftMediaNotFound`, `DraftMediaExpired`,
     /// `FileUnacceptableForBucket`, `FileCannotBeWritten`, or a database error.
+    // The claim, the re-homing and the sweep in the PHP twin's order.
+    #[allow(clippy::too_many_lines)]
     pub async fn execute(&self, token: &str, owner: &ModelRef, bucket_name: &str) -> Result<Media, MediaError> {
         buckets::ensure_saved_owner(Some(owner), false).await?;
         let not_found = || MediaError::DraftMediaNotFound {
             token: token.to_owned(),
         };
-        let Some(draft) = Media::query().filter(Media::draft_token.eq(token)).first().await? else {
+        let Some(draft) = Media::query()
+            .filter(Media::draft_token.eq(token))
+            .filter(Media::deleted_at.is_null())
+            .first()
+            .await?
+        else {
             return Err(not_found());
         };
         if draft.draft_expires_at.is_some_and(|expires| expires.is_past()) {
@@ -704,6 +759,7 @@ impl PruneDrafts {
                 .filter(!Media::draft_token.is_null())
                 .filter(Media::model_type.is_null())
                 .filter(Media::draft_expires_at.lt(now))
+                .filter(Media::deleted_at.is_null())
                 .order_by(Media::id)
                 .limit(200)
                 .get()

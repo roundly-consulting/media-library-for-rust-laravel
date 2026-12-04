@@ -113,7 +113,7 @@ impl fmt::Display for Fit {
 /// A named image variant: size, fit, format, quality.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Variant {
-    /// The name (`thumb`, `responsive_640`).
+    /// The name (`thumb`, `responsive-640`).
     pub name: String,
     width: Option<u32>,
     height: Option<u32>,
@@ -349,9 +349,12 @@ impl VariantRegistrar {
     }
 }
 
-/// The responsive variant name of `width`: `responsive_{width}`.
+/// The prefix of the responsive variants' names.
+pub(crate) const RESPONSIVE_PREFIX: &str = "responsive-";
+
+/// The responsive variant name of `width`: `responsive-{width}`, as the PHP twin stores it.
 pub fn responsive_name(width: u32) -> String {
-    format!("responsive_{width}")
+    format!("{RESPONSIVE_PREFIX}{width}")
 }
 
 /// The variants a bucket's media gets: the bucket's own, its responsive widths no wider than

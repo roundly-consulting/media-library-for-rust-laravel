@@ -2,20 +2,23 @@
 
 use std::sync::Mutex;
 
-use laravel::time::Moment;
+use laravel::time::{Dates, Moment};
 use package_toolkit_for_rust_laravel::async_trait;
 use package_toolkit_for_rust_laravel::reference::ModelRef;
 
+use crate::actions::add_media::{self, LoadedFile};
+use crate::actions::{ensure_accepts_media, shared};
+use crate::buckets::{self, MediaBucket};
 use crate::contract::MediaLibraryApi;
 use crate::data::{
     AddMedia, Adoption, DirectUpload, DirectUploadMethod, FetchOptions, FileSource, Integrity, IssueDirectUpload,
     MediaTarget, RemoteResponse, StorageUsage, UsageFilter, VariantSizeBackfill, VettedUrl,
 };
-use crate::error::MediaError;
+use crate::error::{BucketRejection, MediaError};
 use crate::manager::MediaLibraryManager;
 use crate::models::Media;
-use crate::support::file_names;
 use crate::support::urls::TemporaryUrlOptions;
+use crate::support::{file_names, storage};
 
 /// A call the fake recorded.
 #[derive(Debug, Clone, PartialEq)]
@@ -73,6 +76,16 @@ pub enum Recorded {
         /// The media's uuid.
         uuid: String,
     },
+    /// `trash`.
+    Trashed {
+        /// The media's uuid.
+        uuid: String,
+    },
+    /// `restore`.
+    Restored {
+        /// The media's uuid.
+        uuid: String,
+    },
     /// `clear`.
     Cleared {
         /// The owner.
@@ -106,9 +119,13 @@ pub enum Recorded {
     UploadsPruned,
 }
 
-/// A test double: records every writing call and answers without touching the database, the
-/// disks or the network. Reads (`media_of`, `find`, `url`, `usage`, `verify`, `vet_url`) run the
-/// real manager. `add` answers an unsaved media (id 0) built from the input.
+/// A test double: records every writing call and answers without writing to the database or the
+/// disks, or touching the network. It refuses what the real manager refuses: an unsaved owner, a
+/// disk that isn't configured, a bucket's rules (mime allowlist, size cap, image dimensions) on
+/// adds, draft binds, attaches, moves into another bucket, copies and replacements, an unknown or
+/// expired draft token, and a ticket while direct uploads are off. A URL source is never
+/// fetched, so its file isn't checked. Reads (`media_of`, `find`, `url`, `usage`, `verify`,
+/// `vet_url`) run the real manager. `add` answers an unsaved media (id 0) built from the input.
 ///
 /// ```ignore
 /// let fake = Arc::new(MediaLibraryFake::default());
@@ -119,10 +136,30 @@ pub enum Recorded {
 #[derive(Debug, Default)]
 pub struct MediaLibraryFake {
     calls: Mutex<Vec<Recorded>>,
+    drafts: Mutex<Vec<Media>>,
     real: MediaLibraryManager,
 }
 
 impl MediaLibraryFake {
+    /// The unsaved media an add would store, after the real manager's refusals.
+    async fn added(&self, add: &AddMedia) -> Result<Media, MediaError> {
+        let (bucket, file) = check_add(add).await?;
+        let config = crate::config::current();
+        let mut media = unsaved(add);
+        media.disk = shared::resolve_disk(&config, add.disk.as_deref(), bucket.as_ref());
+        media.visibility = shared::resolve_visibility(&config, add.visibility, bucket.as_ref());
+        if let Some(file) = file {
+            media.mime_type = file.mime_type;
+            media.size = i64::try_from(file.bytes.len()).unwrap_or(i64::MAX);
+        }
+        if media.draft_token.is_some()
+            && let Ok(mut drafts) = self.drafts.lock()
+        {
+            drafts.push(media.clone());
+        }
+        Ok(media)
+    }
+
     fn record(&self, call: Recorded) {
         if let Ok(mut calls) = self.calls.lock() {
             calls.push(call);
@@ -229,6 +266,45 @@ impl MediaLibraryFake {
     }
 }
 
+/// What the real manager would refuse for `add`, checked without side effects.
+async fn check_add(add: &AddMedia) -> Result<(Option<MediaBucket>, Option<LoadedFile>), MediaError> {
+    let config = crate::config::current();
+    if !add.draft {
+        buckets::ensure_saved_owner(add.owner.as_ref(), false).await?;
+    } else if let Some(owner) = &add.owner {
+        buckets::known_owner(owner).await?;
+    }
+    let bucket = buckets::bucket_for(add.owner.as_ref(), &add.bucket).await;
+    storage::ensure_disk_exists(&shared::resolve_disk(&config, add.disk.as_deref(), bucket.as_ref()))?;
+    if matches!(add.source, FileSource::Url(_)) {
+        return Ok((bucket, None));
+    }
+    let file = add_media::load(&config, &add.source).await?;
+    let dimensions = shared::dimensions(&config, &file.bytes, file.mime_type.as_deref()).await;
+    MediaBucket::ensure_accepts(
+        bucket.as_ref(),
+        &add.bucket,
+        &config,
+        file.mime_type.as_deref(),
+        file.bytes.len() as u64,
+        dimensions,
+    )?;
+    Ok((bucket, Some(file)))
+}
+
+/// What the real manager would refuse for putting `media` into `target`'s bucket.
+async fn check_target(media: &Media, target: &MediaTarget, moving: bool) -> Result<(), MediaError> {
+    buckets::ensure_saved_owner(target.owner.as_ref(), false).await?;
+    if let Some(disk) = &target.disk {
+        storage::ensure_disk_exists(disk)?;
+    }
+    if moving && target.bucket == media.bucket_name && target.owner == media.owner() {
+        return Ok(());
+    }
+    let bucket = buckets::bucket_for(target.owner.as_ref(), &target.bucket).await;
+    ensure_accepts_media(bucket.as_ref(), &target.bucket, media)
+}
+
 fn unsaved(add: &AddMedia) -> Media {
     let config = crate::config::current();
     let client_name = match &add.source {
@@ -276,12 +352,18 @@ fn unsaved(add: &AddMedia) -> Media {
 #[async_trait]
 impl MediaLibraryApi for MediaLibraryFake {
     async fn add(&self, add: AddMedia) -> Result<Media, MediaError> {
-        let media = unsaved(&add);
+        let media = self.added(&add).await?;
         self.record(Recorded::Added { add });
         Ok(media)
     }
 
     async fn attach(&self, media: &Media, owner: Option<ModelRef>, bucket: &str) -> Result<Media, MediaError> {
+        let target = MediaTarget {
+            owner: owner.clone(),
+            bucket: bucket.to_owned(),
+            disk: None,
+        };
+        check_target(media, &target, false).await?;
         self.record(Recorded::Attached {
             uuid: media.uuid.to_string(),
             owner: owner.clone(),
@@ -295,15 +377,47 @@ impl MediaLibraryApi for MediaLibraryFake {
         })
     }
 
-    async fn bind_draft(&self, _token: &str, owner: ModelRef, bucket: &str) -> Result<Media, MediaError> {
+    async fn bind_draft(&self, token: &str, owner: ModelRef, bucket: &str) -> Result<Media, MediaError> {
+        buckets::ensure_saved_owner(Some(&owner), false).await?;
+        let recorded = self.drafts.lock().ok().and_then(|drafts| {
+            drafts
+                .iter()
+                .find(|draft| draft.draft_token.as_deref() == Some(token))
+                .cloned()
+        });
+        let draft = match recorded {
+            Some(draft) => draft,
+            None => Media::not_trashed()
+                .filter(Media::draft_token.eq(token))
+                .first()
+                .await?
+                .ok_or_else(|| MediaError::DraftMediaNotFound {
+                    token: token.to_owned(),
+                })?,
+        };
+        if draft.draft_expires_at.is_some_and(|expires| expires.is_past()) {
+            return Err(MediaError::DraftMediaExpired {
+                token: token.to_owned(),
+            });
+        }
+        let target_bucket = buckets::bucket_for(Some(&owner), bucket).await;
+        ensure_accepts_media(target_bucket.as_ref(), bucket, &draft)?;
         self.record(Recorded::DraftBound {
             owner: owner.clone(),
             bucket: bucket.to_owned(),
         });
-        Ok(unsaved(&AddMedia::from_string("").to(owner).to_bucket(bucket)))
+        Ok(Media {
+            model_type: Some(owner.kind.clone()),
+            model_id: Some(owner.id.to_string()),
+            bucket_name: bucket.to_owned(),
+            draft_token: None,
+            draft_expires_at: None,
+            ..draft
+        })
     }
 
     async fn move_to(&self, media: &Media, target: MediaTarget) -> Result<Media, MediaError> {
+        check_target(media, &target, true).await?;
         self.record(Recorded::Moved {
             uuid: media.uuid.to_string(),
             target: target.clone(),
@@ -318,6 +432,7 @@ impl MediaLibraryApi for MediaLibraryFake {
     }
 
     async fn move_to_disk(&self, media: &Media, disk: &str) -> Result<Media, MediaError> {
+        storage::ensure_disk_exists(disk)?;
         self.record(Recorded::Moved {
             uuid: media.uuid.to_string(),
             target: MediaTarget {
@@ -333,6 +448,7 @@ impl MediaLibraryApi for MediaLibraryFake {
     }
 
     async fn move_variants_to_disk(&self, media: &Media, disk: &str) -> Result<Media, MediaError> {
+        storage::ensure_disk_exists(disk)?;
         self.record(Recorded::VariantsMoved {
             uuid: media.uuid.to_string(),
             disk: disk.to_owned(),
@@ -341,6 +457,7 @@ impl MediaLibraryApi for MediaLibraryFake {
     }
 
     async fn copy(&self, media: &Media, target: MediaTarget) -> Result<Media, MediaError> {
+        check_target(media, &target, false).await?;
         self.record(Recorded::Copied {
             uuid: media.uuid.to_string(),
             target: target.clone(),
@@ -356,7 +473,21 @@ impl MediaLibraryApi for MediaLibraryFake {
         })
     }
 
-    async fn replace(&self, media: &Media, _source: FileSource) -> Result<Media, MediaError> {
+    async fn replace(&self, media: &Media, source: FileSource) -> Result<Media, MediaError> {
+        if !matches!(source, FileSource::Url(_)) {
+            let config = crate::config::current();
+            let file = add_media::load(&config, &source).await?;
+            let bucket = buckets::bucket_for(media.owner().as_ref(), &media.bucket_name).await;
+            let dimensions = shared::dimensions(&config, &file.bytes, file.mime_type.as_deref()).await;
+            MediaBucket::ensure_accepts(
+                bucket.as_ref(),
+                &media.bucket_name,
+                &config,
+                file.mime_type.as_deref(),
+                file.bytes.len() as u64,
+                dimensions,
+            )?;
+        }
         self.record(Recorded::Replaced {
             uuid: media.uuid.to_string(),
         });
@@ -368,6 +499,26 @@ impl MediaLibraryApi for MediaLibraryFake {
             uuid: media.uuid.to_string(),
         });
         Ok(())
+    }
+
+    async fn trash(&self, media: &Media) -> Result<Media, MediaError> {
+        self.record(Recorded::Trashed {
+            uuid: media.uuid.to_string(),
+        });
+        Ok(Media {
+            deleted_at: Some(laravel::now().timestamp()),
+            ..media.clone()
+        })
+    }
+
+    async fn restore(&self, media: &Media) -> Result<Media, MediaError> {
+        self.record(Recorded::Restored {
+            uuid: media.uuid.to_string(),
+        });
+        Ok(Media {
+            deleted_at: None,
+            ..media.clone()
+        })
     }
 
     async fn clear(&self, owner: Option<ModelRef>, bucket: &str) -> Result<u64, MediaError> {
@@ -436,6 +587,36 @@ impl MediaLibraryApi for MediaLibraryFake {
     }
 
     async fn issue_upload(&self, upload: IssueDirectUpload) -> Result<DirectUpload, MediaError> {
+        let config = crate::config::current();
+        if !config.direct_uploads_enabled {
+            return Err(MediaError::DirectUploadsDisabled);
+        }
+        if !upload.draft {
+            buckets::ensure_saved_owner(upload.owner.as_ref(), false).await?;
+        }
+        let bucket = buckets::bucket_for(upload.owner.as_ref(), &upload.bucket).await;
+        if let Some(cap) = MediaBucket::max_file_size_for(bucket.as_ref(), &config)
+            && upload.size > cap
+        {
+            return Err(MediaError::FileUnacceptableForBucket {
+                rejection: BucketRejection::TooLarge {
+                    bucket: upload.bucket.clone(),
+                    size: upload.size,
+                    max_bytes: cap,
+                },
+            });
+        }
+        if let Some(declared) = &upload.mime_type {
+            let accepted = MediaBucket::accepted_mime_types(bucket.as_ref(), &config);
+            if !accepted.is_empty() && !accepted.contains(declared) {
+                return Err(MediaError::FileUnacceptableForBucket {
+                    rejection: BucketRejection::MimeType {
+                        bucket: upload.bucket.clone(),
+                        mime_type: declared.clone(),
+                    },
+                });
+            }
+        }
         self.record(Recorded::UploadIssued {
             bucket: upload.bucket.clone(),
             owner: upload.owner.clone(),
@@ -459,7 +640,10 @@ impl MediaLibraryApi for MediaLibraryFake {
     }
 
     async fn adopt_from_disk(&self, add: AddMedia) -> Result<Media, MediaError> {
-        let media = unsaved(&add);
+        if !crate::config::current().direct_uploads_enabled {
+            return Err(MediaError::DirectUploadsDisabled);
+        }
+        let media = self.added(&add).await?;
         self.record(Recorded::Added { add });
         Ok(media)
     }

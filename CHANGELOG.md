@@ -16,3 +16,25 @@ All notable changes to `media-library-for-rust-laravel` are documented in this f
 - Direct uploads (single PUT) with adoption, abort and pruning; adoption of files already on a disk.
 - The remote URL guard, its DNS fake and the `SafeRemoteUrl` validation rule.
 - `media:*` commands, events, the `GenerateVariantsJob`, the `media_library()` helper and `MediaLibraryFake`.
+- `trash` / `restore` and `Media::not_trashed()` / `only_trashed()`; trashed rows leave every read PHP's soft-delete scope covers.
+- `srcset` and `responsive_image`, the `UrlGenerator` and `DeduplicationScope` seams, and `ModelMedia::delete`.
+
+### Changed
+
+- Responsive variants are named `responsive-{width}`, as the PHP twin stores them.
+- `replace` writes the new bytes to a new path and releases the old file and variants after the commit.
+- An owner whose model isn't registered is refused with `UnknownModel`; the unused `DirectUploadCrossDisk` and
+  `InvalidVisibility` errors are gone.
+- Dimensions are read from the image header, past the pixel cap.
+
+### Fixed
+
+- The remote time budget covers the response body, and a huge budget no longer panics.
+- `vet_url` and `SafeRemoteUrl` refuse private targets whatever `MEDIA_REMOTE_BLOCK_PRIVATE_NETWORKS` says.
+- A failed adoption leaves no media row and the ticket can be adopted again.
+- The direct-upload switch stops adopting and aborting tickets; a ticket's declared type is checked against the bucket.
+- Drafts use their owner's bucket rules, disk and visibility.
+- The single-file sweep deletes under the owner's lock and no longer swallows its lock error.
+- A rolled-back `replace` keeps the old bytes; adoption and disk sources read with the size cap enforced.
+- Base64 input with line breaks or without padding is accepted; the size cap is checked before decoding.
+- The fake refuses what the manager refuses.

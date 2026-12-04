@@ -74,6 +74,16 @@ pub struct Media {
 }
 
 impl Media {
+    /// Rows not trashed: the PHP twin's soft-delete scope, which every read of live media applies.
+    pub fn not_trashed() -> laravel::db::Builder<Self> {
+        Self::query().filter(Self::deleted_at.is_null())
+    }
+
+    /// Trashed rows only.
+    pub fn only_trashed() -> laravel::db::Builder<Self> {
+        Self::query().filter(!Self::deleted_at.is_null())
+    }
+
     /// The owner, or `None` for global media and unbound drafts.
     pub fn owner(&self) -> Option<ModelRef> {
         match (&self.model_type, &self.model_id) {

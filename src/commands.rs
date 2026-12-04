@@ -15,9 +15,18 @@ fn ids(value: Option<&str>) -> Vec<i64> {
         .collect()
 }
 
-/// The media a command works on, a chunk at a time after `after`.
-async fn chunk(model: Option<&str>, ids: &[i64], after: i64, size: u64) -> laravel::Result<Vec<Media>> {
-    let mut query = Media::query().filter(Media::id.gt(after));
+/// The media a command works on, a chunk at a time after `after`; trashed rows only `with_trashed`
+/// (the PHP twin's soft-delete scope: only `media:backfill-variant-sizes` reads them).
+async fn chunk(
+    model: Option<&str>,
+    ids: &[i64],
+    after: i64,
+    size: u64,
+    with_trashed: bool,
+) -> laravel::Result<Vec<Media>> {
+    let mut query = Media::query()
+        .filter(Media::id.gt(after))
+        .when(!with_trashed, |query| query.filter(Media::deleted_at.is_null()));
     if let Some(model) = model.filter(|model| !model.is_empty()) {
         query = query.filter(Media::model_type.eq(model));
     }
@@ -54,7 +63,7 @@ pub async fn regenerate(
     let library = crate::media_library().await?;
     let (mut after, mut regenerated) = (0, 0_u64);
     loop {
-        let media = chunk(model.as_deref(), &ids, after, 200).await?;
+        let media = chunk(model.as_deref(), &ids, after, 200, false).await?;
         let Some(last) = media.last() else { break };
         after = last.id;
         for media in media {
@@ -72,7 +81,7 @@ pub async fn regenerate(
 pub async fn clean(console: &mut Console) -> laravel::Result<()> {
     let (mut after, mut removed) = (0, 0_u64);
     loop {
-        let media = chunk(None, &[], after, 200).await?;
+        let media = chunk(None, &[], after, 200, false).await?;
         let Some(last) = media.last() else { break };
         after = last.id;
         for media in &media {
@@ -131,7 +140,9 @@ pub async fn clear(
     console: &mut Console,
 ) -> laravel::Result<()> {
     let library = crate::media_library().await?;
-    let mut query = Media::query().filter(Media::bucket_name.eq(bucket.as_str()));
+    let mut query = Media::query()
+        .filter(Media::bucket_name.eq(bucket.as_str()))
+        .filter(Media::deleted_at.is_null());
     query = match model.as_deref().filter(|model| !model.is_empty()) {
         Some(model) => query.filter(Media::model_type.eq(model)),
         None => query
@@ -176,7 +187,7 @@ pub async fn verify(
     let library = crate::media_library().await?;
     let (mut after, mut checked, mut missing, mut mismatched) = (0, 0_u64, 0_u64, 0_u64);
     loop {
-        let media = chunk(model.as_deref(), &ids, after, 200).await?;
+        let media = chunk(model.as_deref(), &ids, after, 200, false).await?;
         let Some(last) = media.last() else { break };
         after = last.id;
         for media in &media {
@@ -234,7 +245,7 @@ pub async fn backfill_variant_sizes(
     let mut total = VariantSizeBackfill::default();
     let mut after = after;
     loop {
-        let media = self::chunk(model.as_deref(), &ids, after, chunk.max(1)).await?;
+        let media = self::chunk(model.as_deref(), &ids, after, chunk.max(1), true).await?;
         let Some(last) = media.last() else { break };
         after = last.id;
         for media in &media {

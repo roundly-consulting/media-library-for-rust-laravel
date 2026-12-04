@@ -4544,6 +4544,22 @@ dependencies = [
 ]
 
 [[patch.unused]]
+name = "addresses-for-rust-laravel"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "alerts-for-rust-laravel"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "approvals-for-rust-laravel"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "connections-for-rust-laravel"
+version = "0.1.0"
+
+[[patch.unused]]
 name = "crypto-for-rust-laravel"
 version = "0.1.0"
 
@@ -4560,7 +4576,35 @@ name = "lifecycle-for-rust-laravel"
 version = "0.1.0"
 
 [[patch.unused]]
+name = "likes-for-rust-laravel"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "metrics-for-rust-laravel"
+version = "0.1.0"
+
+[[patch.unused]]
 name = "money-for-rust-laravel"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "onboarding-for-rust-laravel"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "opening-hours-for-rust-laravel"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "options-for-rust-laravel"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "query-builder-for-rust-laravel"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "safe-fetch-for-rust-laravel"
 version = "0.1.0"
 
 [[patch.unused]]

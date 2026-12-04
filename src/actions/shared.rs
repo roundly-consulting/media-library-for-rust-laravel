@@ -5,8 +5,9 @@ use laravel::db;
 use package_toolkit_for_rust_laravel::reference::ModelRef;
 
 use crate::buckets::MediaBucket;
-use crate::config::{DeduplicateScope, MediaConfig};
+use crate::config::MediaConfig;
 use crate::data::{Placeholders, Visibility};
+use crate::dedup;
 use crate::error::MediaError;
 use crate::imaging::driver::{self, BuiltinDriver, ImageDriver};
 use crate::imaging::placeholders;
@@ -14,7 +15,9 @@ use crate::models::Media;
 
 /// The next `order_column` in `owner`'s `bucket` (global media: the global bucket).
 pub(crate) async fn next_order_column(owner: Option<&ModelRef>, bucket: &str) -> Result<i64, MediaError> {
-    let query = Media::query().filter(Media::bucket_name.eq(bucket));
+    let query = Media::query()
+        .filter(Media::bucket_name.eq(bucket))
+        .filter(Media::deleted_at.is_null());
     let query = match owner {
         Some(owner) => query
             .filter(Media::model_type.eq(owner.kind.as_str()))
@@ -27,49 +30,8 @@ pub(crate) async fn next_order_column(owner: Option<&ModelRef>, bucket: &str) ->
     Ok(max.unwrap_or(0) + 1)
 }
 
-/// The path prefix the `path_prefix` dedup scope compares: the directories above the media's
-/// own `{uuid}` segment, ending in a slash, or empty.
-pub(crate) fn path_prefix(media: &Media) -> String {
-    let path = media.original_path();
-    let uuid = media.uuid.to_string();
-    let mut segments: Vec<&str> = path.trim_matches('/').split('/').collect();
-    if let Some(own) = segments.iter().position(|segment| *segment == uuid) {
-        segments.truncate(own);
-    } else {
-        segments.pop();
-    }
-    let segments: Vec<&str> = segments.into_iter().filter(|segment| !segment.is_empty()).collect();
-    if segments.is_empty() {
-        String::new()
-    } else {
-        format!("{}/", segments.join("/"))
-    }
-}
-
-/// Whether `candidate` lies inside `media`'s dedup scope.
-fn in_scope(scope: DeduplicateScope, candidate: &Media, media: &Media) -> bool {
-    match scope {
-        DeduplicateScope::Global => true,
-        DeduplicateScope::Owner => {
-            if media.draft_token.is_some() {
-                return false;
-            }
-            match (&media.model_type, &media.model_id) {
-                (Some(kind), Some(id)) => {
-                    candidate.model_type.as_deref() == Some(kind) && candidate.model_id.as_deref() == Some(id)
-                }
-                _ => candidate.model_type.is_none() && candidate.model_id.is_none() && candidate.draft_token.is_none(),
-            }
-        }
-        DeduplicateScope::PathPrefix => {
-            let prefix = path_prefix(media);
-            candidate.path.as_deref().is_some_and(|path| path.starts_with(&prefix))
-        }
-    }
-}
-
-/// The oldest row on `disk` with the same visibility and checksum inside `media`'s scope, whose
-/// file still exists: the file `media` shares instead of writing its own.
+/// The oldest live row on `disk` with the same visibility and checksum inside `media`'s dedup
+/// scope, whose file still exists: the file `media` shares instead of writing its own.
 pub(crate) async fn dedup_canonical(config: &MediaConfig, media: &Media) -> Result<Option<Media>, MediaError> {
     let Some(checksum) = media.checksum.as_deref() else {
         return Ok(None);
@@ -77,25 +39,22 @@ pub(crate) async fn dedup_canonical(config: &MediaConfig, media: &Media) -> Resu
     if !config.deduplicate {
         return Ok(None);
     }
-    let candidates = Media::query()
+    let candidates = Media::not_trashed()
         .filter(Media::disk.eq(media.disk.as_str()))
         .filter(Media::visibility.eq(media.visibility))
         .filter(Media::checksum.eq(checksum))
-        .when(media.id > 0, |query| query.filter(Media::id.ne(media.id)))
-        .order_by(Media::id)
-        .limit(50)
-        .get()
-        .await?;
-    for candidate in candidates {
-        if !in_scope(config.deduplicate_scope, &candidate, media) {
-            continue;
-        }
-        if crate::support::storage::exists(&candidate.disk, &candidate.original_path()).await {
-            return Ok(Some(candidate));
-        }
+        .when(media.id > 0, |query| query.filter(Media::id.ne(media.id)));
+    let Some(candidates) = dedup::scope(config).await.constrain(candidates, media) else {
         return Ok(None);
+    };
+    let Some(candidate) = candidates.order_by(Media::id).first().await? else {
+        return Ok(None);
+    };
+    if crate::support::storage::exists(&candidate.disk, &candidate.original_path()).await {
+        Ok(Some(candidate))
+    } else {
+        Ok(None)
     }
-    Ok(None)
 }
 
 /// Persists the path a row resolves to before another row points at it, so reference counts
@@ -118,11 +77,11 @@ pub(crate) async fn pin(media: &mut Media) -> Result<(), MediaError> {
 }
 
 /// Shares `canonical`'s original with a new row: locks the canonical row, checks it still holds
-/// the same file (and, with `scope`, is still in scope), pins its path and runs `persist` with
-/// it. `false` when the canonical row changed or vanished.
+/// the same file (and, with `scoped_for`, is still in that media's dedup scope), pins its path
+/// and runs `persist` with it. `None` when the canonical row changed or vanished.
 pub(crate) async fn share_original_of<F, Fut>(
     canonical: &Media,
-    scope: Option<(DeduplicateScope, &Media)>,
+    scoped_for: Option<&Media>,
     persist: F,
 ) -> Result<Option<Media>, MediaError>
 where
@@ -130,10 +89,10 @@ where
     Fut: Future<Output = Result<Media, MediaError>> + Send,
 {
     let canonical = canonical.clone();
-    let scope = scope.map(|(scope, media)| (scope, media.clone()));
+    let scoped_for = scoped_for.cloned();
     let mut persist = Some(persist);
     let result: Result<Option<Media>, MediaError> = transaction(async || {
-        let Some(mut locked) = Media::query()
+        let Some(mut locked) = Media::not_trashed()
             .filter(Media::id.eq(canonical.id))
             .lock_for_update()
             .first()
@@ -144,11 +103,15 @@ where
         if locked.disk != canonical.disk
             || locked.original_path() != canonical.original_path()
             || locked.checksum != canonical.checksum
-            || scope
-                .as_ref()
-                .is_some_and(|(scope, media)| !in_scope(*scope, &locked, media))
         {
             return Ok(None);
+        }
+        if let Some(media) = &scoped_for {
+            let row = Media::not_trashed().filter(Media::id.eq(locked.id));
+            match dedup::scope(&crate::config::current()).await.constrain(row, media) {
+                Some(query) if query.exists().await? => {}
+                _ => return Ok(None),
+            }
         }
         pin(&mut locked).await?;
         let Some(persist) = persist.take() else {
@@ -160,7 +123,11 @@ where
     result
 }
 
-/// Keeps one file in a single-file bucket: deletes `owner`'s other media in `bucket`.
+/// Keeps one file in a single-file bucket: deletes `owner`'s other (live) media in `bucket`.
+///
+/// Serialized on the owner's row lock, with the deletes inside the locked transaction: of two
+/// concurrent adds, the second entrant finds the first one's row gone and backs off, so exactly
+/// one media is left, never none (the PHP twin's `BucketGuard::enforceSingleFile`).
 pub(crate) async fn enforce_single_file(
     bucket: Option<&MediaBucket>,
     owner: &ModelRef,
@@ -173,24 +140,32 @@ pub(crate) async fn enforce_single_file(
     let owner = owner.clone();
     let bucket_name = bucket_name.to_owned();
     let keep_id = keep.id;
-    let others: Vec<Media> = transaction(async || {
-        crate::buckets::ensure_saved_owner(Some(&owner), true).await.ok();
-        if !Media::query().filter(Media::id.eq(keep_id)).exists().await? {
-            return Ok::<_, MediaError>(Vec::new());
+    transaction(async || {
+        if let Some(definition) = crate::buckets::definition_for(Some(&owner)).await {
+            definition.exists(&owner.id.to_string(), true).await?;
         }
-        Ok(Media::query()
+        if !Media::query()
+            .filter(Media::id.eq(keep_id))
+            .filter(Media::deleted_at.is_null())
+            .exists()
+            .await?
+        {
+            return Ok::<_, MediaError>(());
+        }
+        let others = Media::query()
             .filter(Media::model_type.eq(owner.kind.as_str()))
             .filter(Media::model_id.eq(owner.id.to_string()))
             .filter(Media::bucket_name.eq(bucket_name.as_str()))
             .filter(Media::id.ne(keep_id))
+            .filter(Media::deleted_at.is_null())
             .get()
-            .await?)
+            .await?;
+        for media in others {
+            super::DeleteMedia::new().execute(&media).await?;
+        }
+        Ok(())
     })
-    .await?;
-    for media in others {
-        super::DeleteMedia::new().execute(&media).await?;
-    }
-    Ok(())
+    .await
 }
 
 /// The image driver: the container's `dyn ImageDriver`, else the built-in one.

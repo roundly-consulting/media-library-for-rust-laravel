@@ -1,6 +1,9 @@
 //! Media URLs: the PHP twin's `DefaultUrlGenerator`, `CdnUrlGenerator` and `MediaUrlResolver`.
 
+use std::sync::Arc;
+
 use laravel::time::Moment;
+use package_toolkit_for_rust_laravel::async_trait;
 
 use crate::config::{self, MediaConfig};
 use crate::error::{MediaError, VariantProblem};
@@ -31,8 +34,75 @@ fn path_of(media: &Media, variant: &str) -> String {
     }
 }
 
-/// The public URL of `media` (or one of its variants), CDN-rewritten when configured.
+/// Builds media URLs. Bind your own to change every URL the package gives out:
+///
+/// ```ignore
+/// app.instance_as(Arc::new(SignedCdnUrls) as Arc<dyn UrlGenerator>);
+/// ```
+///
+/// [`DefaultUrlGenerator`] is the built-in one; a custom generator can call it for the cases it
+/// leaves alone.
+#[async_trait]
+pub trait UrlGenerator: Send + Sync {
+    /// The public URL of `media`'s original (`variant` `""`) or a variant. Private media has none.
+    async fn url(&self, media: &Media, variant: &str) -> Result<String, MediaError>;
+
+    /// A URL valid until `expiry`.
+    async fn temporary_url(
+        &self,
+        media: &Media,
+        variant: &str,
+        expiry: Moment,
+        options: &TemporaryUrlOptions,
+    ) -> Result<String, MediaError>;
+}
+
+/// The built-in URLs: the disk's URL (CDN-rewritten when configured), and the disk's presigned
+/// URL or the signed stream route for temporary ones.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DefaultUrlGenerator;
+
+#[async_trait]
+impl UrlGenerator for DefaultUrlGenerator {
+    async fn url(&self, media: &Media, variant: &str) -> Result<String, MediaError> {
+        default_url(media, variant).await
+    }
+
+    async fn temporary_url(
+        &self,
+        media: &Media,
+        variant: &str,
+        expiry: Moment,
+        options: &TemporaryUrlOptions,
+    ) -> Result<String, MediaError> {
+        default_temporary_url(media, variant, expiry, options).await
+    }
+}
+
+async fn generator() -> Arc<dyn UrlGenerator> {
+    match laravel::resolve::<dyn UrlGenerator>().await {
+        Ok(generator) => generator.into(),
+        Err(_) => Arc::new(DefaultUrlGenerator),
+    }
+}
+
+/// The public URL of `media`, from the bound [`UrlGenerator`].
 pub(crate) async fn url(media: &Media, variant: &str) -> Result<String, MediaError> {
+    generator().await.url(media, variant).await
+}
+
+/// A temporary URL of `media`, from the bound [`UrlGenerator`].
+pub(crate) async fn temporary_url(
+    media: &Media,
+    variant: &str,
+    expiry: Moment,
+    options: &TemporaryUrlOptions,
+) -> Result<String, MediaError> {
+    generator().await.temporary_url(media, variant, expiry, options).await
+}
+
+/// The public URL of `media` (or one of its variants), CDN-rewritten when configured.
+async fn default_url(media: &Media, variant: &str) -> Result<String, MediaError> {
     let config = config::current();
     let variant = target_variant(&config, media, variant)?;
     if media.is_private() {
@@ -90,7 +160,7 @@ pub struct TemporaryUrlOptions {
 }
 
 /// A temporary URL of `media`: the disk's own presigned URL, else the signed stream route.
-pub(crate) async fn temporary_url(
+async fn default_temporary_url(
     media: &Media,
     variant: &str,
     expiry: Moment,

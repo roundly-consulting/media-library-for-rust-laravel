@@ -61,8 +61,6 @@ pub struct GuardSettings {
     pub allowed_ports: Option<Vec<u16>>,
     /// Host names, addresses and ranges exempt from the guard.
     pub allowed_private_hosts: Vec<String>,
-    /// Whether private destinations are refused at all.
-    pub block_private_networks: bool,
 }
 
 impl GuardSettings {
@@ -71,12 +69,13 @@ impl GuardSettings {
         Self {
             allowed_ports: config.allowed_ports(),
             allowed_private_hosts: config.allowed_private_hosts(),
-            block_private_networks: config.remote_block_private_networks,
         }
     }
 }
 
-/// Vets `url`: canonical form, allowed port, then every address the host resolves to.
+/// Vets `url`: canonical form, allowed port, then every address the host resolves to. Private
+/// destinations are always refused here, as in the PHP twin's `RemoteUrlGuard::vet()`:
+/// `MEDIA_REMOTE_BLOCK_PRIVATE_NETWORKS` only decides whether a fetch calls the guard.
 ///
 /// # Errors
 ///
@@ -99,7 +98,7 @@ pub async fn vet(url: &str, settings: &GuardSettings) -> Result<VettedUrl, Remot
                 addresses: Vec::new(),
             });
         }
-        if settings.block_private_networks && networks::is_blocked_hostname(&canonical.host) {
+        if networks::is_blocked_hostname(&canonical.host) {
             return Err(RemoteFetchFailed::private_address(url));
         }
     }
@@ -111,11 +110,9 @@ pub async fn vet(url: &str, settings: &GuardSettings) -> Result<VettedUrl, Remot
     if addresses.is_empty() {
         return Err(RemoteFetchFailed::unresolvable(url));
     }
-    if settings.block_private_networks {
-        for address in &addresses {
-            if networks::is_private(address) && !networks::allows_address(address, allowlist) {
-                return Err(RemoteFetchFailed::private_address(url));
-            }
+    for address in &addresses {
+        if networks::is_private(address) && !networks::allows_address(address, allowlist) {
+            return Err(RemoteFetchFailed::private_address(url));
         }
     }
     Ok(VettedUrl {

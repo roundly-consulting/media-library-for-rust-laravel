@@ -248,11 +248,22 @@ pub(crate) async fn release_variants_after_commit(
         return Ok(());
     }
     db::after_commit(async move || {
+        // A variant rendered again meanwhile (inside a host transaction) can sit at the same
+        // path: the row's records at commit time keep it.
+        let current = Media::query()
+            .find(media.id)
+            .await?
+            .map_or_default(|fresh| fresh.generated_variant_records());
         let mut names = Vec::new();
         let mut freed = 0;
         for (name, record) in dropped {
             let path = format!("{}{}", media.variants_directory(), record.file_name);
-            stored_files::delete_quietly(&record.disk, &path).await;
+            let kept = current
+                .iter()
+                .any(|(_, kept)| kept.disk == record.disk && kept.file_name == record.file_name);
+            if !kept {
+                stored_files::delete_quietly(&record.disk, &path).await;
+            }
             freed += record.size.unwrap_or(0);
             names.push(name);
         }

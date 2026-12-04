@@ -62,16 +62,6 @@ pub enum MediaError {
         what: String,
     },
 
-    /// `DirectUploadsNotSupported::crossDisk()`.
-    #[error("An upload on the [{from}] disk cannot be moved to the [{to}] disk inside storage.")]
-    #[status(422)]
-    DirectUploadCrossDisk {
-        /// The staging disk.
-        from: String,
-        /// The media's disk.
-        to: String,
-    },
-
     /// `DirectUploadsNotSupported::notAdoptable()`.
     #[error("[{path}] is not under the staging prefix or an adoptable prefix, or a media already uses it.")]
     #[status(422)]
@@ -165,14 +155,6 @@ pub enum MediaError {
     InvalidVariant {
         /// What is wrong.
         problem: VariantProblem,
-    },
-
-    /// `InvalidVisibility`.
-    #[error("Media visibility must be [public] or [private], [{visibility}] given.")]
-    #[status(422)]
-    InvalidVisibility {
-        /// The value given.
-        visibility: String,
     },
 
     /// `MediaCannotBeStreamed`: private media has no public URL.

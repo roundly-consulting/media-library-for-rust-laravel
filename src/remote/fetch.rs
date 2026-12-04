@@ -176,7 +176,8 @@ async fn follow(
     let settings = GuardSettings::from_config(config);
     let headers = config.remote_headers.headers().clone();
     let forward = config.remote_forward_headers_on_redirect;
-    let deadline = Instant::now() + timeout;
+    // A budget too large for the clock is no budget: `Instant + Duration` would panic.
+    let deadline = Instant::now().checked_add(timeout);
     let mut origin: Option<String> = None;
     let mut url = url.to_owned();
     let mut redirects = 0;
@@ -187,7 +188,7 @@ async fn follow(
             unguarded_hop(&url)?
         };
         let first_origin = origin.get_or_insert_with(|| hop.origin.clone()).clone();
-        let remaining = deadline.saturating_duration_since(Instant::now());
+        let remaining = deadline.map_or(timeout, |deadline| deadline.saturating_duration_since(Instant::now()));
         if remaining < Duration::from_millis(1) {
             return Err(RemoteFetchFailed::timed_out(&hop.url, timeout.as_secs_f64()));
         }
@@ -223,7 +224,7 @@ async fn follow(
         };
         if location.is_empty() {
             let body = if (200..300).contains(&status) {
-                read_capped(response, &hop.url, max_bytes, timeout).await?
+                read_capped(response, &hop.url, max_bytes, timeout, deadline).await?
             } else {
                 Vec::new()
             };
@@ -292,24 +293,35 @@ fn unguarded_hop(url: &str) -> Result<Hop, RemoteFetchFailed> {
     })
 }
 
+/// Reads the body under the byte cap and the one time budget: a streamed request's own timeout
+/// bounds each wait for more of the body, never the whole of it (PHP: curl's `timeout`).
 async fn read_capped(
     response: client::StreamedResponse,
     url: &str,
     max_bytes: Option<u64>,
     timeout: Duration,
+    deadline: Option<Instant>,
 ) -> Result<Vec<u8>, RemoteFetchFailed> {
-    let mut body: Vec<u8> = Vec::new();
-    let mut chunks = response.chunks();
-    while let Some(chunk) = chunks.next().await {
-        let chunk = chunk.map_err(|error| transport_failure(url, &error, timeout))?;
-        body.extend_from_slice(&chunk);
-        if let Some(max) = max_bytes
-            && u64::try_from(body.len()).unwrap_or(u64::MAX) > max
-        {
-            return Err(RemoteFetchFailed::too_large(url, max));
+    let read = async {
+        let mut body: Vec<u8> = Vec::new();
+        let mut chunks = response.chunks();
+        while let Some(chunk) = chunks.next().await {
+            let chunk = chunk.map_err(|error| transport_failure(url, &error, timeout))?;
+            body.extend_from_slice(&chunk);
+            if let Some(max) = max_bytes
+                && u64::try_from(body.len()).unwrap_or(u64::MAX) > max
+            {
+                return Err(RemoteFetchFailed::too_large(url, max));
+            }
         }
+        Ok(body)
+    };
+    match deadline {
+        Some(deadline) => tokio::time::timeout_at(tokio::time::Instant::from_std(deadline), read)
+            .await
+            .unwrap_or_else(|_| Err(RemoteFetchFailed::timed_out(url, timeout.as_secs_f64()))),
+        None => read.await,
     }
-    Ok(body)
 }
 
 fn transport_failure(url: &str, error: &client::Error, timeout: Duration) -> RemoteFetchFailed {

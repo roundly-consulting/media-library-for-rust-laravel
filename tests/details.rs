@@ -17,9 +17,16 @@ use media_library_for_rust_laravel::{
     media_library,
 };
 
-#[laravel::test(app = common::create)]
+fn with_uploads() -> Application {
+    common::configure()
+        .with_env("MEDIA_DIRECT_UPLOADS_ENABLED", "true")
+        .create()
+}
+
+#[laravel::test(app = with_uploads)]
 async fn the_fake_records_every_write(app: Application) -> laravel::Result<()> {
-    storage::fake("public")?;
+    let disk = storage::fake("public")?;
+    disk.put("a.pdf", pdf()).await?;
     let fake = Arc::new(MediaLibraryFake::default());
     app.swap_as(fake.clone() as Arc<dyn MediaLibraryApi>);
     let post = post().await?;
@@ -29,7 +36,10 @@ async fn the_fake_records_every_write(app: Application) -> laravel::Result<()> {
         .await?;
 
     library.attach(&media, Some(owner(&post)), "docs").await?;
-    library.bind_draft("token", owner(&post), "docs").await?;
+    let draft = library.add(AddMedia::from_string("d").as_draft()).await?;
+    library
+        .bind_draft(draft.draft_token.as_deref().unwrap_or_default(), owner(&post), "docs")
+        .await?;
     library.move_to(&media, MediaTarget::global()).await?;
     library.move_to_disk(&media, "local").await?;
     library.move_variants_to_disk(&media, "local").await?;
@@ -56,7 +66,7 @@ async fn the_fake_records_every_write(app: Application) -> laravel::Result<()> {
     library.prune_uploads().await?;
     library.clear(None, "docs").await?;
 
-    assert_eq!(fake.recorded().len(), 16); // backfill is a read in the fake: a dry run
+    assert_eq!(fake.recorded().len(), 17); // backfill is a read in the fake: a dry run
     fake.assert_recorded(|call| matches!(call, Recorded::Moved { .. }));
     fake.assert_recorded(|call| matches!(call, Recorded::UploadIssued { bucket, .. } if bucket == "docs"));
     assert_eq!(Media::query().count().await?, 0);

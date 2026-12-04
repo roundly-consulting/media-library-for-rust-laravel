@@ -25,6 +25,7 @@ pub mod commands;
 mod config;
 mod contract;
 pub mod data;
+mod dedup;
 mod error;
 mod events;
 mod fake;
@@ -43,6 +44,7 @@ mod variants;
 pub use buckets::{HasMedia, MediaBucket, MediaBuckets, ModelDefinition, ModelRegistry};
 pub use config::{ChecksumAlgorithm, DeduplicateScope, ImageDriverName, Limit, MediaConfig, RemoteHeaders};
 pub use contract::MediaLibraryApi;
+pub use dedup::{DeduplicationScope, GlobalDeduplicationScope, OwnerDeduplicationScope, PathPrefixDeduplicationScope};
 pub use error::{
     BucketRejection, IncompleteReason, MediaError, RemoteFetchFailed, RemoteFetchReason, TargetMismatch, VariantProblem,
 };
@@ -58,7 +60,7 @@ pub use models::{Media, MediaFactory, MediaUpload, MediaUploadFactory};
 pub use package_toolkit_for_rust_laravel::reference::ModelRef;
 pub use provider::MediaLibraryServiceProvider;
 pub use rules::SafeRemoteUrl;
-pub use support::urls::TemporaryUrlOptions;
+pub use support::urls::{DefaultUrlGenerator, TemporaryUrlOptions, UrlGenerator};
 pub use variants::{Fit, Format, Manipulations, Variant, VariantRegistrar};
 
 /// The translation namespace: `media::validation.remote_url`.

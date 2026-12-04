@@ -7,7 +7,8 @@ use package_toolkit_for_rust_laravel::reference::ModelRef;
 use crate::actions::{
     AbortDirectUpload, AddMedia, AdoptDirectUpload, AdoptFromDisk, AttachMedia, BackfillVariantSizes, BindDraftMedia,
     CopyMedia, DeleteMedia, FetchRemoteUrl, IssueDirectUpload, MeasureStorageUsage, MoveMedia, MoveMediaVariants,
-    PruneDirectUploads, PruneDrafts, RegenerateVariants, ReplaceMedia, VerifyMedia, VetRemoteUrl,
+    PruneDirectUploads, PruneDrafts, RegenerateVariants, ReplaceMedia, RestoreMedia, TrashMedia, VerifyMedia,
+    VetRemoteUrl,
 };
 use crate::contract::MediaLibraryApi;
 use crate::data::{
@@ -84,6 +85,14 @@ impl MediaLibraryApi for MediaLibraryManager {
 
     async fn delete(&self, media: &Media) -> Result<(), MediaError> {
         DeleteMedia::new().execute(media).await
+    }
+
+    async fn trash(&self, media: &Media) -> Result<Media, MediaError> {
+        TrashMedia::new().execute(media).await
+    }
+
+    async fn restore(&self, media: &Media) -> Result<Media, MediaError> {
+        RestoreMedia::new().execute(media).await
     }
 
     async fn clear(&self, owner: Option<ModelRef>, bucket: &str) -> Result<u64, MediaError> {
@@ -170,7 +179,7 @@ impl MediaLibraryApi for MediaLibraryManager {
     }
 
     async fn adopt_from_disk(&self, add: data::AddMedia) -> Result<Media, MediaError> {
-        AdoptFromDisk::new().execute(add).await
+        Box::pin(AdoptFromDisk::new().execute(add)).await
     }
 
     async fn abort_upload(&self, token: &str) -> Result<(), MediaError> {

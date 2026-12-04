@@ -537,18 +537,30 @@ pub(crate) async fn ensure_saved_owner(owner: Option<&ModelRef>, lock: bool) -> 
     if id.is_empty() || id == "0" {
         return Err(unsaved());
     }
-    if let Some(definition) = definition_for(Some(owner)).await
-        && !definition.exists(&id, lock).await?
-    {
+    if !known_owner(owner).await?.exists(&id, lock).await? {
         return Err(unsaved());
     }
     Ok(())
 }
 
+/// The definition of `owner`'s model, or `UnknownModel`: an owner the provider doesn't know
+/// would otherwise get none of its buckets' rules (the PHP twin's models carry their own).
+pub(crate) async fn known_owner(owner: &ModelRef) -> Result<ModelDefinition, MediaError> {
+    definition_for(Some(owner))
+        .await
+        .ok_or_else(|| MediaError::UnknownModel {
+            morph: owner.kind.clone(),
+        })
+}
+
 /// The variants a media gets: its bucket's (with responsive widths) and its model's.
 pub(crate) async fn variants_for(media: &Media) -> Vec<crate::variants::Variant> {
-    let owner = media.owner();
-    let Some(definition) = definition_for(owner.as_ref()).await else {
+    variants_for_owner(media.owner().as_ref(), media).await
+}
+
+/// The variants `media` gets in `owner`'s bucket (a draft borrows its owner's).
+pub(crate) async fn variants_for_owner(owner: Option<&ModelRef>, media: &Media) -> Vec<crate::variants::Variant> {
+    let Some(definition) = definition_for(owner).await else {
         return Vec::new();
     };
     crate::variants::resolve(

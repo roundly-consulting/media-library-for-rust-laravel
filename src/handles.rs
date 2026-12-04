@@ -75,6 +75,24 @@ impl ModelMedia {
             .await
     }
 
+    /// Deletes one of the owner's media (row and files).
+    ///
+    /// # Errors
+    ///
+    /// `MediaDoesNotBelongToModel` for global media or another model's, else as
+    /// [`MediaLibraryApi::delete`](crate::MediaLibraryApi::delete).
+    pub async fn delete(&self, media: &Media) -> Result<(), MediaError> {
+        let owns = media.model_type.as_deref() == Some(self.owner.kind.as_str())
+            && media.model_id.as_deref() == Some(self.owner.id.to_string().as_str());
+        if !owns {
+            return Err(MediaError::MediaDoesNotBelongToModel {
+                uuid: media.uuid.to_string(),
+                owner: format!("{}#{}", self.owner.kind, self.owner.id),
+            });
+        }
+        crate::media_library().await?.delete(media).await
+    }
+
     /// Attaches `media` to the owner's `bucket`, sharing its file.
     ///
     /// # Errors

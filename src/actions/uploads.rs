@@ -28,8 +28,12 @@ fn digest(secret: &str) -> String {
     checksum::digest(ChecksumAlgorithm::Sha256, secret.as_bytes())
 }
 
-/// The ticket a bearer token names, compared in constant time.
+/// The ticket a bearer token names, compared in constant time. With direct uploads off, no
+/// ticket is found: the switch stops every ticket operation, as in the PHP twin.
 async fn find(token: &str) -> Result<MediaUpload, MediaError> {
+    if !config::current().direct_uploads_enabled {
+        return Err(MediaError::DirectUploadsDisabled);
+    }
     let Some((id, secret)) = token.split_once('.') else {
         return Err(MediaError::DirectUploadNotFound);
     };
@@ -104,9 +108,14 @@ impl IssueDirectUpload {
         if !config.direct_uploads_enabled {
             return Err(MediaError::DirectUploadsDisabled);
         }
+        // A draft only borrows its owner's bucket definition; the ticket names no owner.
+        if !input.draft {
+            buckets::ensure_saved_owner(input.owner.as_ref(), false).await?;
+        } else if let Some(owner) = &input.owner {
+            buckets::known_owner(owner).await?;
+        }
+        let bucket = buckets::bucket_for(input.owner.as_ref(), &input.bucket).await;
         let owner = if input.draft { None } else { input.owner.clone() };
-        buckets::ensure_saved_owner(owner.as_ref(), false).await?;
-        let bucket = buckets::bucket_for(owner.as_ref(), &input.bucket).await;
         if let Some(cap) = MediaBucket::max_file_size_for(bucket.as_ref(), &config)
             && input.size > cap
         {
@@ -117,6 +126,17 @@ impl IssueDirectUpload {
                     max_bytes: cap,
                 },
             });
+        }
+        if let Some(declared) = &input.mime_type {
+            let accepted = MediaBucket::accepted_mime_types(bucket.as_ref(), &config);
+            if !accepted.is_empty() && !accepted.contains(declared) {
+                return Err(MediaError::FileUnacceptableForBucket {
+                    rejection: BucketRejection::MimeType {
+                        bucket: input.bucket.clone(),
+                        mime_type: declared.clone(),
+                    },
+                });
+            }
         }
         ensure_quota(
             owner.as_ref(),
@@ -309,16 +329,23 @@ impl AdoptDirectUpload {
                 _ => Err(MediaError::DirectUploadNotFound),
             };
         }
-        match adopt(&upload).await {
+        // One unit, as in the PHP twin: should anything fail once the row is saved (a single-file
+        // sweep, a listener, a variant dispatch), the row goes and the ticket can be adopted again.
+        let adopted = Box::pin(super::shared::transaction(async || {
+            let media = Box::pin(adopt(&upload)).await?;
+            transition(
+                &upload,
+                DirectUploadStatus::Adopting,
+                DirectUploadStatus::Adopted,
+                Some(media.id),
+                None,
+            )
+            .await?;
+            Ok(media)
+        }))
+        .await;
+        match adopted {
             Ok(media) => {
-                transition(
-                    &upload,
-                    DirectUploadStatus::Adopting,
-                    DirectUploadStatus::Adopted,
-                    Some(media.id),
-                    None,
-                )
-                .await?;
                 let deduplicated = media.path.as_deref() != Some(upload.path.as_str())
                     && stored_files::is_referenced_by_others(&media.disk, &media.original_path(), Some(media.id))
                         .await?;
@@ -365,6 +392,7 @@ impl AdoptDirectUpload {
 async fn adopted(upload: &MediaUpload) -> Result<Media, MediaError> {
     Media::query()
         .filter(Media::uuid.eq(upload.media_uuid))
+        .filter(Media::deleted_at.is_null())
         .first()
         .await?
         .ok_or(MediaError::DirectUploadNotFound)
@@ -417,7 +445,19 @@ async fn adopt(upload: &MediaUpload) -> Result<Media, MediaError> {
             },
         });
     }
-    let bytes = storage::read(&upload.disk, &upload.path).await?;
+    // The probe above can't bound the read: the object can be re-put in between.
+    let bytes = match storage::read_capped(&upload.disk, &upload.path, Some(max)).await? {
+        Ok(bytes) => bytes,
+        Err(seen) => {
+            return Err(MediaError::FileUnacceptableForBucket {
+                rejection: BucketRejection::TooLarge {
+                    bucket: upload.bucket_name.clone(),
+                    size: seen,
+                    max_bytes: max,
+                },
+            });
+        }
+    };
     if let Some(declared) = &upload.declared_checksum
         && !bool::from(
             checksum::digest(ChecksumAlgorithm::Sha256, &bytes)

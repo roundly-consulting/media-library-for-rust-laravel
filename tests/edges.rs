@@ -195,10 +195,10 @@ async fn responsive_widths_skip_upscaling(_app: Application) -> laravel::Result<
         .add_media(AddMedia::from_bytes(png(20, 10), "p.png").to_bucket("responsive"))
         .await?;
 
-    assert!(media.has_generated_variant("responsive_8") && media.has_generated_variant("responsive_16"));
-    assert!(!media.has_generated_variant("responsive_4000"));
+    assert!(media.has_generated_variant("responsive-8") && media.has_generated_variant("responsive-16"));
+    assert!(!media.has_generated_variant("responsive-4000"));
     assert_eq!(
-        media.generated_variant("responsive_8").map(|record| record.format),
+        media.generated_variant("responsive-8").map(|record| record.format),
         Some("png".to_owned())
     );
     Ok(())

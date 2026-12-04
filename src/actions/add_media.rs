@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use base64::Engine;
+use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 use laravel::model::create;
 use laravel::time::{Dates, ToSpan};
 
@@ -15,6 +16,12 @@ use crate::error::{BucketRejection, MediaError};
 use crate::events::MediaHasBeenAdded;
 use crate::models::Media;
 use crate::support::{checksum, file_names, sniff, storage, stored_files};
+
+/// Standard base64 that takes input with or without its `=` padding, as PHP's strict decode does.
+const BASE64: GeneralPurpose = GeneralPurpose::new(
+    &base64::alphabet::STANDARD,
+    GeneralPurposeConfig::new().with_decode_padding_mode(DecodePaddingMode::Indifferent),
+);
 
 /// A file read and described, ready to store.
 pub(crate) struct LoadedFile {
@@ -55,9 +62,16 @@ pub(crate) async fn load(config: &MediaConfig, source: &FileSource) -> Result<Lo
                 .split_once(',')
                 .map_or(data.as_str(), |(_, rest)| rest)
                 .replace(' ', "+");
-            let bytes = base64::engine::general_purpose::STANDARD
-                .decode(encoded.trim())
-                .map_err(|_| MediaError::InvalidBase64Data)?;
+            // PHP's base64_decode($data, true) skips whitespace and takes unpadded input.
+            let encoded: String = encoded.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+            // Bounded before decoding: four characters carry three bytes.
+            let decoded = (encoded.len() as u64 / 4).saturating_mul(3);
+            if let Some(max) = cap
+                && decoded > max.saturating_add(3)
+            {
+                return Err(too_large_error(max, decoded));
+            }
+            let bytes = BASE64.decode(encoded).map_err(|_| MediaError::InvalidBase64Data)?;
             too_large(cap, bytes.len() as u64)?;
             (bytes, laravel::str::random(40))
         }
@@ -70,7 +84,10 @@ pub(crate) async fn load(config: &MediaConfig, source: &FileSource) -> Result<Lo
                     disk: Some(disk.clone()),
                 })?;
             too_large(cap, size)?;
-            let bytes = storage::read(disk, path).await?;
+            let bytes = match storage::read_capped(disk, path, cap).await? {
+                Ok(bytes) => bytes,
+                Err(seen) => return Err(too_large_error(cap.unwrap_or_default(), seen)),
+            };
             (bytes, path.rsplit('/').next().unwrap_or(path).to_owned())
         }
         FileSource::Url(url) => {
@@ -131,14 +148,18 @@ fn not_found(path: &str) -> MediaError {
 
 fn too_large(cap: Option<u64>, size: u64) -> Result<(), MediaError> {
     match cap {
-        Some(max) if size > max => Err(MediaError::FileUnacceptableForBucket {
-            rejection: BucketRejection::TooLarge {
-                bucket: "default".to_owned(),
-                size,
-                max_bytes: max,
-            },
-        }),
+        Some(max) if size > max => Err(too_large_error(max, size)),
         _ => Ok(()),
+    }
+}
+
+fn too_large_error(max: u64, size: u64) -> MediaError {
+    MediaError::FileUnacceptableForBucket {
+        rejection: BucketRejection::TooLarge {
+            bucket: "default".to_owned(),
+            size,
+            max_bytes: max,
+        },
     }
 }
 
@@ -165,15 +186,20 @@ impl AddMedia {
     /// `FileUnacceptableForBucket`, `DiskDoesNotExist`, `FileCannotBeWritten`, or a database error.
     pub async fn execute(&self, input: data::AddMedia) -> Result<Media, MediaError> {
         let config = config::current();
-        let owner = if input.draft { None } else { input.owner.clone() };
-        buckets::ensure_saved_owner(owner.as_ref(), false).await?;
-        let bucket = buckets::bucket_for(owner.as_ref(), &input.bucket).await;
+        // A draft only borrows its owner's bucket definition; its owner columns stay empty.
+        if !input.draft {
+            buckets::ensure_saved_owner(input.owner.as_ref(), false).await?;
+        } else if let Some(owner) = &input.owner {
+            buckets::known_owner(owner).await?;
+        }
+        let bucket = buckets::bucket_for(input.owner.as_ref(), &input.bucket).await;
         let file = load(&config, &input.source).await?;
-        self.store(&config, &input, owner.as_ref(), bucket.as_ref(), file, None)
+        self.store(&config, &input, input.owner.as_ref(), bucket.as_ref(), file, None)
             .await
     }
 
-    /// Stores a loaded file (also used by adoption and replacement).
+    /// Stores a loaded file (also used by adoption). `owner` is the bucket's owner; a draft keeps
+    /// its owner columns empty.
     pub(crate) async fn store(
         &self,
         config: &MediaConfig,
@@ -206,6 +232,7 @@ impl AddMedia {
             )),
             None => file_names::sanitize(&file.file_name),
         };
+        let row_owner = if input.draft { None } else { owner };
         let order = shared::next_order_column(owner, &input.bucket).await?;
         let (draft_token, draft_expires_at) = if input.draft {
             let ttl = config.drafts_ttl.get();
@@ -220,8 +247,8 @@ impl AddMedia {
         let mut media = Media {
             id: 0,
             uuid: uuid.unwrap_or_else(laravel::str::uuid),
-            model_type: owner.map(|owner| owner.kind.clone()),
-            model_id: owner.map(|owner| owner.id.to_string()),
+            model_type: row_owner.map(|owner| owner.kind.clone()),
+            model_id: row_owner.map(|owner| owner.id.to_string()),
             bucket_name: input.bucket.clone(),
             name: file_names::display_name(input.name.as_deref().unwrap_or(&file.name)),
             extension: file_names::extension_of(&file_name),
@@ -250,11 +277,9 @@ impl AddMedia {
         let mut stored: Option<Media> = None;
         if let Some(canonical) = shared::dedup_canonical(config, &media).await? {
             let template = media.clone();
-            stored = shared::share_original_of(
-                &canonical,
-                Some((config.deduplicate_scope, &media)),
-                async move |path| insert(template, Some(path)).await,
-            )
+            stored = shared::share_original_of(&canonical, Some(&media), async move |path| {
+                insert(template, Some(path)).await
+            })
             .await?;
         }
         let media = if let Some(shared_row) = stored {
@@ -272,12 +297,12 @@ impl AddMedia {
             }
         };
 
-        if let Some(owner) = owner {
+        if let Some(owner) = row_owner {
             shared::enforce_single_file(bucket, owner, &input.bucket, &media).await?;
         }
         MediaHasBeenAdded { media: media.clone() }.dispatch().await?;
         if bucket.is_some() || owner.is_some() {
-            let variants = buckets::variants_for(&media).await;
+            let variants = buckets::variants_for_owner(owner, &media).await;
             return DispatchVariants::new().execute(media, variants, input.queue).await;
         }
         Ok(media)

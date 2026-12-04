@@ -24,6 +24,33 @@ pub(crate) async fn read(disk_name: &str, path: &str) -> Result<Vec<u8>, MediaEr
         .map_err(|error| missing(&error, disk_name, path))
 }
 
+/// Reads a whole file as a stream, stopping once it passes `max` bytes: `Ok(Err(seen))` then, with
+/// the bytes counted so far. A size probe before the read can't bound it: the object can change
+/// in between (a re-`PUT` through a still-valid upload URL).
+pub(crate) async fn read_capped(
+    disk_name: &str,
+    path: &str,
+    max: Option<u64>,
+) -> Result<Result<Vec<u8>, u64>, MediaError> {
+    use futures_util::StreamExt;
+
+    let storage = disk(disk_name)?;
+    let mut file = storage
+        .read_stream(path)
+        .await
+        .map_err(|error| missing(&error, disk_name, path))?;
+    let mut bytes: Vec<u8> = Vec::new();
+    while let Some(chunk) = file.stream.next().await {
+        let chunk = chunk.map_err(|error| missing(&error, disk_name, path))?;
+        bytes.extend_from_slice(&chunk);
+        let seen = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+        if max.is_some_and(|max| seen > max) {
+            return Ok(Err(seen));
+        }
+    }
+    Ok(Ok(bytes))
+}
+
 /// Writes a file, `FileCannotBeWritten` on failure.
 pub(crate) async fn write(disk_name: &str, path: &str, bytes: Vec<u8>) -> Result<(), MediaError> {
     disk(disk_name)?

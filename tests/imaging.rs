@@ -148,7 +148,10 @@ fn exif_orientation_is_applied() {
 
 #[test]
 fn the_driver_refuses_what_it_cannot_read() {
-    let too_big = BuiltinDriver.dimensions(&png(20, 20), Some("image/png"), Some(100));
+    // Dimensions come from the header: the pixel cap guards decoding only.
+    let header = BuiltinDriver.dimensions(&png(20, 20), Some("image/png"), Some(100));
+    assert_eq!(header.ok(), Some((20, 20)));
+    let too_big = BuiltinDriver.pixels(&png(20, 20), Some("image/png"), Some(100), 10);
     assert!(matches!(too_big, Err(MediaError::InvalidVariant { .. })), "{too_big:?}");
     let not_raster = BuiltinDriver.dimensions(b"%PDF", Some("application/pdf"), None);
     assert!(

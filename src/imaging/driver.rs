@@ -92,7 +92,7 @@ pub trait ImageDriver: Send + Sync {
 pub struct BuiltinDriver;
 
 impl BuiltinDriver {
-    fn load(bytes: &[u8], mime_type: Option<&str>, max_pixels: Option<u64>) -> Result<DynamicImage, MediaError> {
+    fn format(mime_type: Option<&str>) -> Result<ImageFormat, MediaError> {
         let mime = mime_type.unwrap_or_default();
         if !decodes(mime_type) {
             return Err(MediaError::InvalidVariant {
@@ -101,15 +101,17 @@ impl BuiltinDriver {
                 },
             });
         }
-        let format = match mime {
-            "image/jpeg" => ImageFormat::Jpeg,
-            "image/png" => ImageFormat::Png,
-            "image/gif" => ImageFormat::Gif,
-            "image/webp" => ImageFormat::WebP,
-            _ => {
-                return Err(undecodable("the built-in image driver cannot read this type"));
-            }
-        };
+        match mime {
+            "image/jpeg" => Ok(ImageFormat::Jpeg),
+            "image/png" => Ok(ImageFormat::Png),
+            "image/gif" => Ok(ImageFormat::Gif),
+            "image/webp" => Ok(ImageFormat::WebP),
+            _ => Err(undecodable("the built-in image driver cannot read this type")),
+        }
+    }
+
+    fn load(bytes: &[u8], mime_type: Option<&str>, max_pixels: Option<u64>) -> Result<DynamicImage, MediaError> {
+        let format = Self::format(mime_type)?;
         let reader = image::ImageReader::with_format(Cursor::new(bytes), format);
         let (width, height) = reader
             .into_dimensions()
@@ -165,14 +167,27 @@ impl ImageDriver for BuiltinDriver {
         matches!(format, "jpg" | "jpeg" | "png" | "webp" | "gif")
     }
 
+    /// Reads the size from the header alone (the PHP twin's `getimagesize`): no decode and no
+    /// pixel cap, so a bucket's dimension rules see images too large to render.
     fn dimensions(
         &self,
         bytes: &[u8],
         mime_type: Option<&str>,
-        max_pixels: Option<u64>,
+        _max_pixels: Option<u64>,
     ) -> Result<(u32, u32), MediaError> {
-        let image = Self::load(bytes, mime_type, max_pixels)?;
-        Ok(image.dimensions())
+        let format = Self::format(mime_type)?;
+        let (width, height) = image::ImageReader::with_format(Cursor::new(bytes), format)
+            .into_dimensions()
+            .map_err(|_| undecodable("its dimensions cannot be read"))?;
+        if width < 1 || height < 1 {
+            return Err(undecodable("its dimensions cannot be read"));
+        }
+        // EXIF orientations 5–8 turn the image a quarter: what a viewer sees is the other way.
+        Ok(if (5..=8).contains(&exif::from_bytes(bytes)) {
+            (height, width)
+        } else {
+            (width, height)
+        })
     }
 
     fn render(

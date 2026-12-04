@@ -485,7 +485,7 @@ impl FromStr for DeduplicateScope {
             "owner" => Ok(Self::Owner),
             "path_prefix" => Ok(Self::PathPrefix),
             other => Err(format!(
-                "expected one of: global, owner, path_prefix (or register your own DeduplicationScope), got `{other}`"
+                "expected one of: global, owner, path_prefix (or bind your own `dyn DeduplicationScope`), got `{other}`"
             )),
         }
     }

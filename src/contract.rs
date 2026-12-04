@@ -1,5 +1,7 @@
 //! The package's API: what [`media_library()`](crate::media_library) resolves.
 
+use std::collections::BTreeMap;
+
 use laravel::time::Moment;
 use package_toolkit_for_rust_laravel::async_trait;
 use package_toolkit_for_rust_laravel::reference::ModelRef;
@@ -41,8 +43,15 @@ pub trait MediaLibraryApi: Send + Sync {
     /// Replaces `media`'s file.
     async fn replace(&self, media: &Media, source: FileSource) -> Result<Media, MediaError>;
 
-    /// Deletes `media` and, after the commit, every file no other row shares.
+    /// Deletes `media` for good (the PHP twin's `forceDelete()`) and, after the commit, every
+    /// file no other row shares.
     async fn delete(&self, media: &Media) -> Result<(), MediaError>;
+
+    /// Trashes `media` (the PHP twin's soft delete): it leaves every read and keeps its files.
+    async fn trash(&self, media: &Media) -> Result<Media, MediaError>;
+
+    /// Restores a trashed `media`.
+    async fn restore(&self, media: &Media) -> Result<Media, MediaError>;
 
     /// Deletes every media in `owner`'s `bucket` (`None`: global media); returns how many.
     async fn clear(&self, owner: Option<ModelRef>, bucket: &str) -> Result<u64, MediaError>;
@@ -79,6 +88,23 @@ pub trait MediaLibraryApi: Send + Sync {
         expiry: Option<Moment>,
         options: TemporaryUrlOptions,
     ) -> Result<String, MediaError>;
+
+    /// The `srcset` of `media`'s generated responsive widths (`"… 320w, … 640w"`), empty without
+    /// any.
+    async fn srcset(&self, media: &Media) -> Result<String, MediaError> {
+        crate::support::responsive::srcset(self, media).await
+    }
+
+    /// An `<img>` tag with `src` (the smallest width, else the `base` variant), `srcset`, the
+    /// `sizes`, `alt` and `class` of `attributes`, and the placeholder as a blur-up background.
+    async fn responsive_image(
+        &self,
+        media: &Media,
+        base: &str,
+        attributes: &BTreeMap<String, String>,
+    ) -> Result<String, MediaError> {
+        crate::support::responsive::image_tag(self, media, base, attributes).await
+    }
 
     /// Vets a remote URL without fetching it.
     async fn vet_url(&self, url: &str) -> Result<VettedUrl, MediaError>;
