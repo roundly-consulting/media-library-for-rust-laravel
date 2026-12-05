@@ -13,6 +13,7 @@ All notable changes to `media-library-for-rust-laravel` are documented in this f
 - Image variants (fit, format, quality, background, sharpen, responsive widths), queued or immediate, with ThumbHash/BlurHash placeholders.
 - Attach, copy, move, move to another disk, replace, delete, clear, prune drafts, storage usage and integrity checks.
 - Public, CDN and temporary URLs, and a signed stream route for private media.
+- `HasMedia::resolve_media_bucket`: buckets a model builds at runtime (one per database row), with their rules and variants.
 - Direct uploads (single PUT) with adoption, abort and pruning; adoption of files already on a disk.
 - The remote URL guard, its DNS fake and the `SafeRemoteUrl` validation rule.
 - `media:*` commands, events, the `GenerateVariantsJob`, the `media_library()` helper and `MediaLibraryFake`.

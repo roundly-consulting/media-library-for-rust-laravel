@@ -406,6 +406,16 @@ pub trait HasMedia: Model + Send + Sync {
         Self::register_media_buckets(buckets);
     }
 
+    /// A bucket the model builds at runtime when none of its registered buckets is called `name`:
+    /// for models whose buckets come from database rows (one per placement, per channel, …),
+    /// which a registration at boot can't list. Runs in the application's context, so it may read
+    /// the database and the settings. The default resolves none, so an unregistered name stays an
+    /// open bucket without rules.
+    fn resolve_media_bucket(name: &str) -> impl Future<Output = Option<MediaBucket>> + Send {
+        let _ = name;
+        std::future::ready(None)
+    }
+
     /// Registers variants for every bucket (limit one with `perform_on_buckets`).
     fn register_media_variants(variants: &mut VariantRegistrar) {
         let _ = variants;
@@ -462,6 +472,7 @@ pub struct ModelDefinition {
     /// Its model-level variants.
     pub variants: VariantRegistrar,
     exists: fn(String, bool) -> BoxFuture<'static, laravel::Result<bool>>,
+    resolve: fn(String) -> BoxFuture<'static, Option<MediaBucket>>,
 }
 
 impl std::fmt::Debug for ModelDefinition {
@@ -496,6 +507,16 @@ impl ModelDefinition {
             buckets,
             variants,
             exists: exists::<M>,
+            resolve: resolve::<M>,
+        }
+    }
+
+    /// The bucket called `name`: a registered one, else the one the model resolves at runtime
+    /// ([`HasMedia::resolve_media_bucket`]).
+    pub async fn bucket(&self, name: &str) -> Option<MediaBucket> {
+        match self.buckets.get(name) {
+            Some(bucket) => Some(bucket.clone()),
+            None => (self.resolve)(name.to_owned()).await,
         }
     }
 
@@ -507,6 +528,10 @@ impl ModelDefinition {
     pub async fn exists(&self, id: &str, lock: bool) -> laravel::Result<bool> {
         (self.exists)(id.to_owned(), lock).await
     }
+}
+
+fn resolve<M: HasMedia>(name: String) -> BoxFuture<'static, Option<MediaBucket>> {
+    Box::pin(async move { M::resolve_media_bucket(&name).await })
 }
 
 fn exists<M: HasMedia>(id: String, lock: bool) -> BoxFuture<'static, laravel::Result<bool>> {
@@ -572,7 +597,7 @@ pub(crate) async fn definition_for(owner: Option<&ModelRef>) -> Option<ModelDefi
 
 /// `owner`'s bucket `name`, when its model registers one.
 pub(crate) async fn bucket_for(owner: Option<&ModelRef>, name: &str) -> Option<MediaBucket> {
-    definition_for(owner).await?.buckets.get(name).cloned()
+    definition_for(owner).await?.bucket(name).await
 }
 
 /// Refuses an owner whose row doesn't exist: a registered model is looked up (and, with `lock`,
@@ -614,10 +639,6 @@ pub(crate) async fn variants_for_owner(owner: Option<&ModelRef>, media: &Media) 
     let Some(definition) = definition_for(owner).await else {
         return Vec::new();
     };
-    crate::variants::resolve(
-        definition.buckets.get(&media.bucket_name),
-        &definition.variants,
-        &media.bucket_name,
-        Some(media),
-    )
+    let bucket = definition.bucket(&media.bucket_name).await;
+    crate::variants::resolve(bucket.as_ref(), &definition.variants, &media.bucket_name, Some(media))
 }

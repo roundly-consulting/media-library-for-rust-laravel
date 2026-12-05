@@ -4552,6 +4552,10 @@ name = "alerts-for-rust-laravel"
 version = "0.1.0"
 
 [[patch.unused]]
+name = "appointments-for-rust-laravel"
+version = "0.1.0"
+
+[[patch.unused]]
 name = "approvals-for-rust-laravel"
 version = "0.1.0"
 
@@ -4564,7 +4568,15 @@ name = "certificates-for-rust-laravel"
 version = "0.1.0"
 
 [[patch.unused]]
+name = "comments-for-rust-laravel"
+version = "0.1.0"
+
+[[patch.unused]]
 name = "connections-for-rust-laravel"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "contacts-for-rust-laravel"
 version = "0.1.0"
 
 [[patch.unused]]
@@ -4588,11 +4600,35 @@ name = "enums-for-rust-laravel-macros"
 version = "0.1.0"
 
 [[patch.unused]]
+name = "forms-for-rust-laravel"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "geolocation-for-rust-laravel"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "git-for-rust-laravel"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "google-places-for-rust-laravel"
+version = "0.1.0"
+
+[[patch.unused]]
 name = "http-client-rate-limits-for-rust-laravel"
 version = "0.1.0"
 
 [[patch.unused]]
+name = "imports-for-rust-laravel"
+version = "0.1.0"
+
+[[patch.unused]]
 name = "jwt-for-rust-laravel"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "kubernetes-api-for-rust-laravel"
 version = "0.1.0"
 
 [[patch.unused]]
@@ -4604,11 +4640,19 @@ name = "likes-for-rust-laravel"
 version = "0.1.0"
 
 [[patch.unused]]
+name = "messages-for-rust-laravel"
+version = "0.1.0"
+
+[[patch.unused]]
 name = "metrics-for-rust-laravel"
 version = "0.1.0"
 
 [[patch.unused]]
 name = "money-for-rust-laravel"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "notifications-for-rust-laravel"
 version = "0.1.0"
 
 [[patch.unused]]
@@ -4625,6 +4669,22 @@ version = "0.1.0"
 
 [[patch.unused]]
 name = "passkeys-for-rust-laravel"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "permissions-for-rust-laravel"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "plausible-for-rust-laravel"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "posts-for-rust-laravel"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "purchases-for-rust-laravel"
 version = "0.1.0"
 
 [[patch.unused]]
@@ -4648,6 +4708,10 @@ name = "requests-for-rust-laravel"
 version = "0.1.0"
 
 [[patch.unused]]
+name = "reviews-for-rust-laravel"
+version = "0.1.0"
+
+[[patch.unused]]
 name = "safe-fetch-for-rust-laravel"
 version = "0.1.0"
 
@@ -4660,6 +4724,10 @@ name = "sluggable-for-rust-laravel"
 version = "0.1.0"
 
 [[patch.unused]]
+name = "tags-for-rust-laravel"
+version = "0.1.0"
+
+[[patch.unused]]
 name = "trading-analytics-for-rust-laravel"
 version = "0.1.0"
 
@@ -4669,4 +4737,8 @@ version = "0.1.0"
 
 [[patch.unused]]
 name = "two-factor-for-rust-laravel"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "webhooks-for-rust-laravel"
 version = "0.1.0"
