@@ -104,7 +104,7 @@ impl DeduplicationScope for PathPrefixDeduplicationScope {
 
 /// The scope in force: the container's `dyn DeduplicationScope`, else the configured built-in.
 pub(crate) async fn scope(config: &MediaConfig) -> Arc<dyn DeduplicationScope> {
-    if let Ok(scope) = laravel::resolve::<dyn DeduplicationScope>().await {
+    if let Ok(scope) = package_toolkit_for_rust_laravel::app::resolve::<dyn DeduplicationScope>().await {
         return scope.into();
     }
     match config.deduplicate_scope {

@@ -27,18 +27,23 @@ wire formats as its PHP twin, [Media Library for Laravel](https://github.com/rou
 
 ## Installation
 
-Requires Rust 1.99 and Laravel Rust 0.2. Pick your database driver as a feature:
+Requires Rust 1.99 and Laravel Rust 0.2.
 
 ```bash
-cargo add media-library-for-rust-laravel --features postgres   # or mysql, sqlite
+cargo add media-library-for-rust-laravel
 ```
+
+The crate's `sqlite`, `postgres` and `mysql` features are for its standalone builds, tests and
+docs.rs only: your app's own `laravel-rust` driver feature (`database-postgres`, `database-mysql`
+or `database-sqlite`) completes the build.
 
 ## Usage
 
 Declare the model's buckets once, and register the model with the provider:
 
 ```rust
-use media_library_for_rust_laravel::{Fit, Format, HasMedia, MediaBucket, MediaBuckets, Variant};
+use laravel::Application;
+use media_library_for_rust_laravel::{Fit, Format, HasMedia, MediaBucket, MediaBuckets, MediaLibraryServiceProvider, Variant};
 
 impl HasMedia for User {
     fn register_media_buckets(buckets: &mut MediaBuckets) {

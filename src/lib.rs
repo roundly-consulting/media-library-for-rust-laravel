@@ -57,7 +57,8 @@ pub use fake::{MediaLibraryFake, Recorded};
 pub use handles::ModelMedia;
 pub use manager::MediaLibraryManager;
 pub use models::{Media, MediaFactory, MediaUpload, MediaUploadFactory};
-pub use package_toolkit_for_rust_laravel::reference::ModelRef;
+pub use package_toolkit_for_rust_laravel::async_trait;
+pub use package_toolkit_for_rust_laravel::reference::{ModelRef, RefKey};
 pub use provider::MediaLibraryServiceProvider;
 pub use rules::SafeRemoteUrl;
 pub use support::urls::{DefaultUrlGenerator, TemporaryUrlOptions, UrlGenerator};
@@ -70,7 +71,8 @@ pub const NAMESPACE: &str = "media";
 ///
 /// # Errors
 ///
-/// When the provider isn't registered.
+/// [`NoApplication`](package_toolkit_for_rust_laravel::app::NoApplication) outside a running
+/// application, or when the provider isn't registered.
 pub async fn media_library() -> laravel::Result<Inject<dyn MediaLibraryApi>> {
-    laravel::resolve::<dyn MediaLibraryApi>().await
+    package_toolkit_for_rust_laravel::app::resolve::<dyn MediaLibraryApi>().await
 }

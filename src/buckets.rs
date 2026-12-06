@@ -536,8 +536,8 @@ fn resolve<M: HasMedia>(name: String) -> BoxFuture<'static, Option<MediaBucket>>
 
 fn exists<M: HasMedia>(id: String, lock: bool) -> BoxFuture<'static, laravel::Result<bool>> {
     Box::pin(async move {
-        let key = match id.parse::<i64>() {
-            Ok(number) if number.to_string() == id => serde_json::from_value::<M::Key>(serde_json::json!(number))
+        let key = match package_toolkit_for_rust_laravel::reference::parse_int_key(&id) {
+            Some(number) => serde_json::from_value::<M::Key>(serde_json::json!(number))
                 .or_else(|_| serde_json::from_value::<M::Key>(serde_json::json!(id))),
             _ => serde_json::from_value::<M::Key>(serde_json::json!(id)),
         };
@@ -583,7 +583,7 @@ impl ModelRegistry {
 
 /// The registry in the container (empty when the provider registered none).
 pub(crate) async fn registry() -> Arc<ModelRegistry> {
-    match laravel::resolve::<ModelRegistry>().await {
+    match package_toolkit_for_rust_laravel::app::resolve::<ModelRegistry>().await {
         Ok(registry) => Arc::new((*registry).clone()),
         Err(_) => Arc::new(ModelRegistry::default()),
     }

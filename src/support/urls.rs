@@ -80,7 +80,7 @@ impl UrlGenerator for DefaultUrlGenerator {
 }
 
 async fn generator() -> Arc<dyn UrlGenerator> {
-    match laravel::resolve::<dyn UrlGenerator>().await {
+    match package_toolkit_for_rust_laravel::app::resolve::<dyn UrlGenerator>().await {
         Ok(generator) => generator.into(),
         Err(_) => Arc::new(DefaultUrlGenerator),
     }

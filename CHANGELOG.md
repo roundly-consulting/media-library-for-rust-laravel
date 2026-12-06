@@ -20,6 +20,7 @@ All notable changes to `media-library-for-rust-laravel` are documented in this f
 - `trash` / `restore` and `Media::not_trashed()` / `only_trashed()`; trashed rows leave every read PHP's soft-delete scope covers.
 - `srcset` and `responsive_image`, the `UrlGenerator` and `DeduplicationScope` seams, and `ModelMedia::delete`.
 - `HasMedia::register_media_buckets_with`: buckets built from the application's settings, in `register`.
+- `RefKey` and `async_trait` are re-exported next to `ModelRef`, so hosts need no toolkit line.
 
 ### Changed
 
@@ -31,6 +32,9 @@ All notable changes to `media-library-for-rust-laravel` are documented in this f
 
 ### Fixed
 
+- `media_library()` returns an error outside a running application, and the settings read
+  there are the defaults, instead of panicking.
+- Only a canonical integer owner key (`"5"`) reads back as an integer; `"05"` stays a string key.
 - The remote time budget covers the response body, and a huge budget no longer panics.
 - `vet_url` and `SafeRemoteUrl` refuse private targets whatever `MEDIA_REMOTE_BLOCK_PRIVATE_NETWORKS` says.
 - A failed adoption leaves no media row and the ticket can be adopted again.

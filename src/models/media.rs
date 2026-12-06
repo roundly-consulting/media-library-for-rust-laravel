@@ -240,12 +240,11 @@ impl Media {
     }
 }
 
-/// An owner key as stored: digits become an integer key, anything else stays a string.
+/// An owner key as stored: a canonical integer (`"5"`) becomes an integer key, anything else
+/// (`"05"`, a UUID) stays a string.
 pub(crate) fn owner_key(id: &str) -> RefKey {
-    match id.parse::<i64>() {
-        Ok(number) if number.to_string() == id => RefKey::Int(number),
-        _ => RefKey::String(id.to_owned()),
-    }
+    package_toolkit_for_rust_laravel::reference::parse_int_key(id)
+        .map_or_else(|| RefKey::String(id.to_owned()), RefKey::Int)
 }
 
 /// Builds `Media` rows for tests and seeders: a public text file on the `public` disk.
@@ -291,5 +290,19 @@ impl MediaFactory {
                 .width(Some(800_i64))
                 .height(Some(600_i64))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_canonical_integer_owner_key_reads_as_an_integer() {
+        assert_eq!(owner_key("5"), RefKey::Int(5));
+        assert_eq!(owner_key("0"), RefKey::Int(0));
+        for spelling in ["05", "+5", " 5", "-5", "0193b6a2-6f1e-7c3a-9d2b-4c5e6f708192"] {
+            assert_eq!(owner_key(spelling), RefKey::String(spelling.to_owned()), "{spelling:?}");
+        }
     }
 }

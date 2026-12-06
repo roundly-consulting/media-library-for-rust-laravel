@@ -661,7 +661,12 @@ pub(crate) fn parse_remote_headers(raw: &str) -> Result<RemoteHeaders, String> {
 /// The responsive ladder `MEDIA_RESPONSIVE_WIDTHS` defaults to.
 pub(crate) const DEFAULT_RESPONSIVE_WIDTHS: [u32; 5] = [320, 640, 960, 1280, 1920];
 
-/// The current application's media config.
+/// The current application's media config; the defaults outside a running application, never a
+/// panic.
 pub(crate) fn current() -> MediaConfig {
-    laravel::config().section::<MediaConfig>().clone()
+    if package_toolkit_for_rust_laravel::app::is_running() {
+        laravel::config().section::<MediaConfig>().clone()
+    } else {
+        MediaConfig::default()
+    }
 }
