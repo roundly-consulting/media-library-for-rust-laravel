@@ -168,9 +168,10 @@ pub(crate) async fn enforce_single_file(
     .await
 }
 
-/// The image driver: the container's `dyn ImageDriver`, else the built-in one.
+/// The image driver: the container's `dyn ImageDriver`, else (also outside an application) the
+/// built-in one.
 pub(crate) async fn image_driver() -> std::sync::Arc<dyn ImageDriver> {
-    match laravel::resolve::<dyn ImageDriver>().await {
+    match package_toolkit_for_rust_laravel::app::resolve::<dyn ImageDriver>().await {
         Ok(driver) => driver.into(),
         Err(_) => std::sync::Arc::new(BuiltinDriver),
     }
@@ -263,5 +264,15 @@ where
     match result {
         Ok(value) => Ok(value),
         Err(error) => Err(failure.take().unwrap_or_else(|| error.into())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[tokio::test]
+    async fn outside_an_application_the_builtin_driver_is_used() {
+        // `laravel::resolve` panics without an application; the toolkit's resolve errors instead.
+        let driver = super::image_driver().await;
+        assert_eq!(driver.name(), "image");
     }
 }
