@@ -349,7 +349,9 @@ impl AdoptDirectUpload {
                 let deduplicated = media.path.as_deref() != Some(upload.path.as_str())
                     && stored_files::is_referenced_by_others(&media.disk, &media.original_path(), Some(media.id))
                         .await?;
-                stored_files::delete_quietly(&upload.disk, &upload.path).await;
+                // After the commit: should a host transaction roll the adoption back, the ticket
+                // is pending again and must still find its object.
+                stored_files::delete_after_commit(&media, &upload.disk, &upload.path).await?;
                 DirectUploadHasBeenAdopted {
                     media: media.clone(),
                     upload,
@@ -360,6 +362,7 @@ impl AdoptDirectUpload {
                 Ok(media)
             }
             Err(MediaError::FileUnacceptableForBucket { rejection }) => {
+                discard_unadopted(&upload).await?;
                 let refused = MediaError::FileUnacceptableForBucket { rejection };
                 let reason = refused.to_string();
                 transition(
@@ -375,6 +378,7 @@ impl AdoptDirectUpload {
                 Err(refused)
             }
             Err(error) => {
+                discard_unadopted(&upload).await?;
                 transition(
                     &upload,
                     DirectUploadStatus::Adopting,
@@ -387,6 +391,39 @@ impl AdoptDirectUpload {
             }
         }
     }
+}
+
+/// Deletes what a failed adoption wrote under `{media_uuid}/` (the original and any variant):
+/// its transaction took the row back, so no media row points there. Kept when a row with that
+/// uuid exists after all.
+async fn discard_unadopted(upload: &MediaUpload) -> Result<(), MediaError> {
+    if Media::query()
+        .filter(Media::uuid.eq(upload.media_uuid))
+        .exists()
+        .await?
+    {
+        return Ok(());
+    }
+    let config = config::current();
+    let owner = match (&upload.model_type, &upload.model_id) {
+        (Some(kind), Some(id)) => Some(ModelRef::new(kind.clone(), crate::models::media::owner_key(id))),
+        _ => None,
+    };
+    let bucket = buckets::bucket_for(owner.as_ref(), &upload.bucket_name).await;
+    let explicit = upload
+        .option("media_disk")
+        .and_then(|value| value.as_str().map(str::to_owned));
+    let disk = super::shared::resolve_disk(&config, explicit.as_deref(), bucket.as_ref());
+    let variants = super::shared::resolve_variants_disk(&config, None, bucket.as_ref(), &disk);
+    let directory = upload.media_uuid.to_string();
+    for disk in [disk, variants] {
+        if let Ok(storage) = storage::disk(&disk)
+            && storage.directory_exists(&directory).await.unwrap_or(false)
+        {
+            let _ = storage.delete_directory(&directory).await;
+        }
+    }
+    Ok(())
 }
 
 async fn adopted(upload: &MediaUpload) -> Result<Media, MediaError> {

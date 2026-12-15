@@ -507,7 +507,9 @@ impl ReplaceMedia {
         let file_name = renamed_for(&media.file_name, file_names::extension_of(&file.file_name).as_deref());
 
         let id = media.id;
-        let mut replaced = shared::transaction(async || {
+        // The bytes this replace writes, so a failed transaction can take them back with the row.
+        let written: std::sync::Mutex<Option<(String, String)>> = std::sync::Mutex::new(None);
+        let replaced = shared::transaction(async || {
             let Some(mut locked) = Media::query()
                 .filter(Media::id.eq(id))
                 .lock_for_update()
@@ -563,6 +565,9 @@ impl ReplaceMedia {
                     );
                 }
                 storage::write(&candidate.disk, &target, file.bytes.clone()).await?;
+                if let Ok(mut written) = written.lock() {
+                    *written = Some((candidate.disk.clone(), target.clone()));
+                }
                 target
             };
             update!(locked {
@@ -583,7 +588,21 @@ impl ReplaceMedia {
             }
             Ok(locked)
         })
-        .await?;
+        .await;
+        let mut replaced = match replaced {
+            Ok(replaced) => replaced,
+            Err(error) => {
+                let written = written.lock().ok().and_then(|mut written| written.take());
+                if let Some((disk, path)) = written
+                    && !stored_files::is_referenced_by_others(&disk, &path, None)
+                        .await
+                        .unwrap_or(true)
+                {
+                    stored_files::delete_quietly(&disk, &path).await;
+                }
+                return Err(error);
+            }
+        };
         let variants = if replaced.is_image() {
             buckets::variants_for(&replaced).await
         } else {
