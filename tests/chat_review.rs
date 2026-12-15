@@ -286,6 +286,25 @@ async fn f7_the_fake_issues_tickets_under_the_real_checks(app: Application) -> l
     library
         .issue_upload(IssueDirectUpload::new("b.pdf", 10).to(owner(&post)).to_bucket("docs"))
         .await?;
+
+    // A ticket naming no owner counts against its actor, as do the actor's owned tickets.
+    let actor = owner(&common::post().await?);
+    let other = common::post().await?;
+    library
+        .issue_upload(
+            IssueDirectUpload::new("c.pdf", 10)
+                .to(owner(&other))
+                .to_bucket("docs")
+                .by(actor.clone()),
+        )
+        .await?;
+    let again = library
+        .issue_upload(IssueDirectUpload::new("d.pdf", 10).to_bucket("docs").by(actor))
+        .await;
+    assert!(
+        matches!(again, Err(MediaError::TooManyPendingDirectUploads { limit: 1 })),
+        "{again:?}"
+    );
     drop(fake);
     Ok(())
 }

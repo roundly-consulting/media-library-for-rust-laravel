@@ -144,11 +144,13 @@ pub struct MediaLibraryFake {
     real: MediaLibraryManager,
 }
 
-/// A ticket the fake issued: who its pending quota counts against, and whether it was adopted.
+/// A ticket the fake issued: the owner and actor its pending quota counts against, and whether
+/// it was adopted.
 #[derive(Debug)]
 struct FakeTicket {
     token: String,
-    holder: Option<(bool, String, String)>,
+    owner: Option<(String, String)>,
+    actor: Option<(String, String)>,
     media_uuid: String,
     adopted: bool,
 }
@@ -671,18 +673,20 @@ impl MediaLibraryApi for MediaLibraryFake {
                 });
             }
         }
-        // The real quota: pending tickets per owner, else per actor.
-        let holder = match (upload.owner.as_ref().filter(|_| !upload.draft), upload.actor.as_ref()) {
-            (Some(owner), _) => Some((true, owner.kind.clone(), owner.id.to_string())),
-            (None, Some(actor)) => Some((false, actor.kind.clone(), actor.id.to_string())),
-            (None, None) => None,
-        };
-        if holder.is_some() {
+        // The real quota: pending tickets per saved owner, else (a draft's) per actor.
+        let key = |model: &ModelRef| (model.kind.clone(), model.id.to_string());
+        let owner = upload.owner.as_ref().filter(|_| !upload.draft).map(key);
+        let actor = upload.actor.as_ref().map(key);
+        if owner.is_some() || actor.is_some() {
             let limit = u64::try_from(config.direct_uploads_max_pending_per_owner.get()).unwrap_or(u64::MAX);
             let pending = self.tickets.lock().map_or(0, |tickets| {
                 tickets
                     .iter()
-                    .filter(|ticket| !ticket.adopted && ticket.holder == holder)
+                    .filter(|ticket| !ticket.adopted)
+                    .filter(|ticket| match &owner {
+                        Some(_) => ticket.owner == owner,
+                        None => ticket.actor == actor,
+                    })
                     .count()
             });
             if u64::try_from(pending).unwrap_or(u64::MAX) >= limit {
@@ -695,7 +699,8 @@ impl MediaLibraryApi for MediaLibraryFake {
         if let Ok(mut tickets) = self.tickets.lock() {
             tickets.push(FakeTicket {
                 token: token.clone(),
-                holder,
+                owner,
+                actor,
                 media_uuid: media_uuid.clone(),
                 adopted: false,
             });
