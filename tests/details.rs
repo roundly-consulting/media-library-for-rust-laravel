@@ -60,13 +60,19 @@ async fn the_fake_records_every_write(app: Application) -> laravel::Result<()> {
         .issue_upload(IssueDirectUpload::new("a.pdf", 10).to_bucket("docs"))
         .await?;
     assert_ne!(ticket.token, "");
-    library.adopt_upload("token", Adoption::default()).await?;
-    library.adopt_from_disk(AddMedia::from_disk("public", "a.pdf")).await?;
-    library.abort_upload("token").await?;
+    library.adopt_upload(&ticket.token, Adoption::default()).await?;
+    disk.put("_uploads/a.pdf", pdf()).await?;
+    library
+        .adopt_from_disk(AddMedia::from_disk("public", "_uploads/a.pdf"))
+        .await?;
+    let pending = library
+        .issue_upload(IssueDirectUpload::new("b.pdf", 10).to_bucket("docs"))
+        .await?;
+    library.abort_upload(&pending.token).await?;
     library.prune_uploads().await?;
     library.clear(None, "docs").await?;
 
-    assert_eq!(fake.recorded().len(), 17); // backfill is a read in the fake: a dry run
+    assert_eq!(fake.recorded().len(), 18); // backfill is a read in the fake: a dry run
     fake.assert_recorded(|call| matches!(call, Recorded::Moved { .. }));
     fake.assert_recorded(|call| matches!(call, Recorded::UploadIssued { bucket, .. } if bucket == "docs"));
     assert_eq!(Media::query().count().await?, 0);

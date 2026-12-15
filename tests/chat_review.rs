@@ -160,3 +160,152 @@ async fn f3_a_failed_adoption_leaves_no_file_behind(_app: Application) -> larave
     disk.assert_exists(&ticket.key).await;
     Ok(())
 }
+
+fn fake(app: &Application) -> Arc<MediaLibraryFake> {
+    let fake = Arc::new(MediaLibraryFake::default());
+    app.swap_as(fake.clone() as Arc<dyn MediaLibraryApi>);
+    fake
+}
+
+// 4: the fake consumes a bound draft and gives drafts their expiry.
+#[laravel::test(app = common::create)]
+async fn f4_the_fake_binds_a_draft_once_and_drafts_expire(app: Application) -> laravel::Result<()> {
+    storage::fake("public")?;
+    let _fake = fake(&app);
+    let post = post().await?;
+    let library = media_library().await?;
+    let draft = library.add(AddMedia::from_bytes(pdf(), "d.pdf").as_draft()).await?;
+    let expires = draft.draft_expires_at.expect("a draft expires");
+    let ttl = expires.as_second() - laravel::now().timestamp().as_second();
+    assert!((1430 * 60..=1450 * 60).contains(&ttl), "{ttl}");
+
+    let token = draft.draft_token.clone().unwrap_or_default();
+    library.bind_draft(&token, owner(&post), "docs").await?;
+    let again = library.bind_draft(&token, owner(&post), "docs").await;
+    assert!(matches!(again, Err(MediaError::DraftMediaNotFound { .. })), "{again:?}");
+    Ok(())
+}
+
+// 5: the fake's attach answers a new media, as the real one inserts a new row.
+#[laravel::test(app = common::create)]
+async fn f5_the_fake_attach_answers_a_new_media(app: Application) -> laravel::Result<()> {
+    storage::fake("public")?;
+    let library = media_library().await?;
+    let global = library.add(AddMedia::from_bytes(pdf(), "g.pdf")).await?;
+    let _fake = fake(&app);
+    let post = post().await?;
+    let attached = media_library()
+        .await?
+        .attach(&global, Some(owner(&post)), "docs")
+        .await?;
+    assert_eq!(attached.id, 0);
+    assert_ne!(attached.uuid, global.uuid);
+    assert!(attached.generated_variants.is_none());
+    assert!(attached.order_column.is_none());
+    Ok(())
+}
+
+// 6: the fake's ticket operations honour the switch, the token's shape and the prefixes.
+#[laravel::test(app = common::create)]
+async fn f6_the_fake_refuses_ticket_calls_with_uploads_off(app: Application) -> laravel::Result<()> {
+    storage::fake("public")?;
+    let _fake = fake(&app);
+    let library = media_library().await?;
+    let token = format!("{}.secret", laravel::str::ulid().to_string().to_ascii_lowercase());
+    let adopted = library.adopt_upload(&token, Adoption::default()).await;
+    assert!(matches!(adopted, Err(MediaError::DirectUploadsDisabled)), "{adopted:?}");
+    let aborted = library.abort_upload(&token).await;
+    assert!(matches!(aborted, Err(MediaError::DirectUploadsDisabled)), "{aborted:?}");
+    Ok(())
+}
+
+#[laravel::test(app = with_uploads)]
+async fn f6_the_fake_checks_tokens_and_adoptable_paths(app: Application) -> laravel::Result<()> {
+    let disk = storage::fake("public")?;
+    let _fake = fake(&app);
+    let library = media_library().await?;
+    for token in ["token", "nope.nope", "01j0000000000000000000000x."] {
+        let adopted = library.adopt_upload(token, Adoption::default()).await;
+        assert!(
+            matches!(adopted, Err(MediaError::DirectUploadNotFound)),
+            "{token}: {adopted:?}"
+        );
+    }
+    disk.put("elsewhere/a.pdf", pdf()).await?;
+    disk.put("incoming/../a.pdf", pdf()).await.ok();
+    for path in ["elsewhere/a.pdf", "incoming/../a.pdf"] {
+        let refused = library.adopt_from_disk(AddMedia::from_disk("public", path)).await;
+        assert!(
+            matches!(refused, Err(MediaError::NotAdoptable { .. })),
+            "{path}: {refused:?}"
+        );
+    }
+    disk.put("incoming/a.pdf", pdf()).await?;
+    library
+        .adopt_from_disk(AddMedia::from_disk("public", "incoming/a.pdf"))
+        .await?;
+    Ok(())
+}
+
+fn with_a_small_quota() -> Application {
+    common::configure()
+        .with_envs([
+            ("MEDIA_DIRECT_UPLOADS_ENABLED", "true"),
+            ("MEDIA_DIRECT_UPLOADS_MAX_PENDING_PER_OWNER", "1"),
+        ])
+        .create()
+}
+
+// 7: the fake's tickets: an unknown draft owner, the pending quota, an unknown disk.
+#[laravel::test(app = with_a_small_quota)]
+async fn f7_the_fake_issues_tickets_under_the_real_checks(app: Application) -> laravel::Result<()> {
+    storage::fake("public")?;
+    let fake = fake(&app);
+    let post = post().await?;
+    let library = media_library().await?;
+    let unknown = library
+        .issue_upload(
+            IssueDirectUpload::new("a.pdf", 10)
+                .to(media_library_for_rust_laravel::ModelRef::new("nobody", 1))
+                .as_draft(),
+        )
+        .await;
+    assert!(matches!(unknown, Err(MediaError::UnknownModel { .. })), "{unknown:?}");
+
+    let first = library
+        .issue_upload(IssueDirectUpload::new("a.pdf", 10).to(owner(&post)).to_bucket("docs"))
+        .await?;
+    let second = library
+        .issue_upload(IssueDirectUpload::new("b.pdf", 10).to(owner(&post)).to_bucket("docs"))
+        .await;
+    assert!(
+        matches!(second, Err(MediaError::TooManyPendingDirectUploads { limit: 1 })),
+        "{second:?}"
+    );
+    library.abort_upload(&first.token).await?;
+    library
+        .issue_upload(IssueDirectUpload::new("b.pdf", 10).to(owner(&post)).to_bucket("docs"))
+        .await?;
+    drop(fake);
+    Ok(())
+}
+
+fn with_a_missing_disk() -> Application {
+    common::configure()
+        .with_envs([("MEDIA_DIRECT_UPLOADS_ENABLED", "true"), ("MEDIA_DISK", "nowhere")])
+        .create()
+}
+
+#[laravel::test(app = with_a_missing_disk)]
+async fn f7_the_fake_refuses_a_ticket_for_a_missing_disk(app: Application) -> laravel::Result<()> {
+    let _fake = fake(&app);
+    let refused = media_library()
+        .await?
+        .issue_upload(IssueDirectUpload::new("a.pdf", 10))
+        .await;
+    assert!(
+        matches!(refused, Err(MediaError::DiskDoesNotExist { .. })),
+        "{refused:?}"
+    );
+    Ok(())
+}

@@ -2,7 +2,7 @@
 
 use std::sync::Mutex;
 
-use laravel::time::{Dates, Moment};
+use laravel::time::{Dates, Moment, ToSpan};
 use package_toolkit_for_rust_laravel::async_trait;
 use package_toolkit_for_rust_laravel::reference::ModelRef;
 
@@ -122,10 +122,12 @@ pub enum Recorded {
 /// A test double: records every writing call and answers without writing to the database or the
 /// disks, or touching the network. It refuses what the real manager refuses: an unsaved owner, a
 /// disk that isn't configured, a bucket's rules (mime allowlist, size cap, image dimensions) on
-/// adds, draft binds, attaches, moves into another bucket, copies and replacements, an unknown or
-/// expired draft token, and a ticket while direct uploads are off. A URL source is never
-/// fetched, so its file isn't checked. Reads (`media_of`, `find`, `url`, `usage`, `verify`,
-/// `vet_url`) run the real manager. `add` answers an unsaved media (id 0) built from the input.
+/// adds, draft binds, attaches, moves into another bucket, copies and replacements, an unknown,
+/// expired or already bound draft token, every ticket call while direct uploads are off, a ticket
+/// past the pending quota, a token it didn't issue, and an `adopt_from_disk` path outside the
+/// adoptable prefixes. A URL source is never fetched, so its file isn't checked. Reads
+/// (`media_of`, `find`, `url`, `usage`, `verify`, `vet_url`) run the real manager. `add` and
+/// `attach` answer an unsaved media (id 0, a new uuid) built from the input.
 ///
 /// ```ignore
 /// let fake = Arc::new(MediaLibraryFake::default());
@@ -137,7 +139,29 @@ pub enum Recorded {
 pub struct MediaLibraryFake {
     calls: Mutex<Vec<Recorded>>,
     drafts: Mutex<Vec<Media>>,
+    bound: Mutex<Vec<String>>,
+    tickets: Mutex<Vec<FakeTicket>>,
     real: MediaLibraryManager,
+}
+
+/// A ticket the fake issued: who its pending quota counts against, and whether it was adopted.
+#[derive(Debug)]
+struct FakeTicket {
+    token: String,
+    holder: Option<(bool, String, String)>,
+    media_uuid: String,
+    adopted: bool,
+}
+
+/// The real token check without the lookup: `{ulid}.{secret}`, else `DirectUploadNotFound`.
+fn ticket_token(token: &str) -> Result<(), MediaError> {
+    if !crate::config::current().direct_uploads_enabled {
+        return Err(MediaError::DirectUploadsDisabled);
+    }
+    match token.split_once('.') {
+        Some((id, secret)) if id.parse::<laravel::str::Ulid>().is_ok() && !secret.is_empty() => Ok(()),
+        _ => Err(MediaError::DirectUploadNotFound),
+    }
 }
 
 impl MediaLibraryFake {
@@ -340,7 +364,9 @@ fn unsaved(add: &AddMedia) -> Media {
         height: None,
         placeholders: None,
         draft_token: add.draft.then(|| laravel::str::uuid().to_string()),
-        draft_expires_at: None,
+        draft_expires_at: add
+            .draft
+            .then(|| laravel::now().plus(config.drafts_ttl.get().minutes()).timestamp()),
         order_column: None,
         created_at: None,
         updated_at: None,
@@ -369,16 +395,35 @@ impl MediaLibraryApi for MediaLibraryFake {
             owner: owner.clone(),
             bucket: bucket.to_owned(),
         });
+        // The real attach inserts a new row sharing the file: a new uuid, no variants yet.
         Ok(Media {
+            id: 0,
+            uuid: laravel::str::uuid(),
             model_type: owner.as_ref().map(|owner| owner.kind.clone()),
             model_id: owner.as_ref().map(|owner| owner.id.to_string()),
             bucket_name: bucket.to_owned(),
+            generated_variants: None,
+            draft_token: None,
+            draft_expires_at: None,
+            order_column: None,
+            created_at: None,
+            updated_at: None,
+            deleted_at: None,
             ..media.clone()
         })
     }
 
     async fn bind_draft(&self, token: &str, owner: ModelRef, bucket: &str) -> Result<Media, MediaError> {
         buckets::ensure_saved_owner(Some(&owner), false).await?;
+        if self
+            .bound
+            .lock()
+            .is_ok_and(|bound| bound.iter().any(|done| done == token))
+        {
+            return Err(MediaError::DraftMediaNotFound {
+                token: token.to_owned(),
+            });
+        }
         let recorded = self.drafts.lock().ok().and_then(|drafts| {
             drafts
                 .iter()
@@ -402,6 +447,13 @@ impl MediaLibraryApi for MediaLibraryFake {
         }
         let target_bucket = buckets::bucket_for(Some(&owner), bucket).await;
         ensure_accepts_media(target_bucket.as_ref(), bucket, &draft)?;
+        // A bound draft's token is spent, as the real bind clears it.
+        if let Ok(mut drafts) = self.drafts.lock() {
+            drafts.retain(|draft| draft.draft_token.as_deref() != Some(token));
+        }
+        if let Ok(mut bound) = self.bound.lock() {
+            bound.push(token.to_owned());
+        }
         self.record(Recorded::DraftBound {
             owner: owner.clone(),
             bucket: bucket.to_owned(),
@@ -593,6 +645,8 @@ impl MediaLibraryApi for MediaLibraryFake {
         }
         if !upload.draft {
             buckets::ensure_saved_owner(upload.owner.as_ref(), false).await?;
+        } else if let Some(owner) = &upload.owner {
+            buckets::known_owner(owner).await?;
         }
         let bucket = buckets::bucket_for(upload.owner.as_ref(), &upload.bucket).await;
         if let Some(cap) = MediaBucket::max_file_size_for(bucket.as_ref(), &config)
@@ -617,38 +671,105 @@ impl MediaLibraryApi for MediaLibraryFake {
                 });
             }
         }
+        // The real quota: pending tickets per owner, else per actor.
+        let holder = match (upload.owner.as_ref().filter(|_| !upload.draft), upload.actor.as_ref()) {
+            (Some(owner), _) => Some((true, owner.kind.clone(), owner.id.to_string())),
+            (None, Some(actor)) => Some((false, actor.kind.clone(), actor.id.to_string())),
+            (None, None) => None,
+        };
+        if holder.is_some() {
+            let limit = u64::try_from(config.direct_uploads_max_pending_per_owner.get()).unwrap_or(u64::MAX);
+            let pending = self.tickets.lock().map_or(0, |tickets| {
+                tickets
+                    .iter()
+                    .filter(|ticket| !ticket.adopted && ticket.holder == holder)
+                    .count()
+            });
+            if u64::try_from(pending).unwrap_or(u64::MAX) >= limit {
+                return Err(MediaError::TooManyPendingDirectUploads { limit });
+            }
+        }
+        storage::ensure_disk_exists(&shared::resolve_disk(&config, None, bucket.as_ref()))?;
+        let token = format!("{}.fake", laravel::str::ulid().to_string().to_ascii_lowercase());
+        let media_uuid = laravel::str::uuid().to_string();
+        if let Ok(mut tickets) = self.tickets.lock() {
+            tickets.push(FakeTicket {
+                token: token.clone(),
+                holder,
+                media_uuid: media_uuid.clone(),
+                adopted: false,
+            });
+        }
         self.record(Recorded::UploadIssued {
             bucket: upload.bucket.clone(),
             owner: upload.owner.clone(),
         });
         Ok(DirectUpload {
-            token: format!("{}.fake", laravel::str::ulid().to_string().to_ascii_lowercase()),
+            token,
             method: DirectUploadMethod::Put,
             url: "https://uploads.invalid/fake".to_owned(),
             headers: std::collections::BTreeMap::new(),
             key: "_uploads/fake".to_owned(),
             max_size: upload.size,
             size_enforced_by_signature: false,
-            expires_at: laravel::now().timestamp(),
-            media_uuid: laravel::str::uuid().to_string(),
+            expires_at: laravel::now()
+                .plus(config.direct_uploads_ttl.get().minutes())
+                .timestamp(),
+            media_uuid,
         })
     }
 
-    async fn adopt_upload(&self, _token: &str, _adoption: Adoption) -> Result<Media, MediaError> {
+    async fn adopt_upload(&self, token: &str, _adoption: Adoption) -> Result<Media, MediaError> {
+        ticket_token(token)?;
+        let uuid = self
+            .tickets
+            .lock()
+            .ok()
+            .and_then(|mut tickets| {
+                tickets.iter_mut().find(|ticket| ticket.token == token).map(|ticket| {
+                    ticket.adopted = true;
+                    ticket.media_uuid.clone()
+                })
+            })
+            .ok_or(MediaError::DirectUploadNotFound)?;
         self.record(Recorded::UploadAdopted);
-        Ok(unsaved(&AddMedia::from_string("")))
+        let mut media = unsaved(&AddMedia::from_string(""));
+        if let Ok(uuid) = uuid.parse() {
+            media.uuid = uuid;
+        }
+        Ok(media)
     }
 
     async fn adopt_from_disk(&self, add: AddMedia) -> Result<Media, MediaError> {
-        if !crate::config::current().direct_uploads_enabled {
+        let config = crate::config::current();
+        if !config.direct_uploads_enabled {
             return Err(MediaError::DirectUploadsDisabled);
+        }
+        // The real path checks, without the lookups.
+        let FileSource::Disk { path, .. } = &add.source else {
+            return Err(MediaError::NotAdoptable { path: String::new() });
+        };
+        let path = path.trim_start_matches('/');
+        let mut prefixes = vec![config.staging_prefix()];
+        prefixes.extend(config.adoptable_prefixes());
+        if !prefixes.iter().any(|prefix| path.starts_with(prefix.as_str())) || path.contains("..") {
+            return Err(MediaError::NotAdoptable { path: path.to_owned() });
         }
         let media = self.added(&add).await?;
         self.record(Recorded::Added { add });
         Ok(media)
     }
 
-    async fn abort_upload(&self, _token: &str) -> Result<(), MediaError> {
+    async fn abort_upload(&self, token: &str) -> Result<(), MediaError> {
+        ticket_token(token)?;
+        let known = self.tickets.lock().is_ok_and(|mut tickets| {
+            let known = tickets.iter().any(|ticket| ticket.token == token);
+            tickets.retain(|ticket| ticket.token != token || ticket.adopted);
+            known
+        });
+        if !known {
+            return Err(MediaError::DirectUploadNotFound);
+        }
         self.record(Recorded::UploadAborted);
         Ok(())
     }
