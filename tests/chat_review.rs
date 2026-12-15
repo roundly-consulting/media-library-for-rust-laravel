@@ -64,6 +64,36 @@ async fn f1_a_rolled_back_adoption_keeps_the_staged_object(_app: Application) ->
     Ok(())
 }
 
+// 2: `--ids` given with no integer matches nothing; absent, it means every media.
+#[laravel::test(app = common::create)]
+async fn f2_ids_that_are_not_integers_match_nothing(app: Application) -> laravel::Result<()> {
+    storage::fake("public")?;
+    let post = post().await?;
+    let media = library_add(&post).await?;
+    for ids in ["abc", "12a", " , "] {
+        app.command(&format!("media:regenerate --force --ids={ids}"))
+            .await
+            .assert_successful()
+            .assert_error_output_contains("Regenerated variants for 0 media.");
+    }
+    app.command(&format!("media:regenerate --force --ids=abc,{}", media.id))
+        .await
+        .assert_successful()
+        .assert_error_output_contains("Regenerated variants for 1 media.");
+    Ok(())
+}
+
+async fn library_add(post: &common::Post) -> laravel::Result<Media> {
+    Ok(media_library()
+        .await?
+        .add(
+            AddMedia::from_bytes(png(6, 6), "p.png")
+                .to(owner(post))
+                .to_bucket("gallery"),
+        )
+        .await?)
+}
+
 // 3a: a replace whose own transaction fails removes the bytes it wrote.
 #[laravel::test(app = common::create)]
 async fn f3_a_failed_replace_removes_the_file_it_wrote(_app: Application) -> laravel::Result<()> {

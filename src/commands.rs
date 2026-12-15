@@ -7,19 +7,27 @@ use crate::data::{Integrity, VariantSizeBackfill};
 use crate::models::Media;
 use crate::support::{storage, stored_files};
 
-fn ids(value: Option<&str>) -> Vec<i64> {
-    value
+/// The `--ids` filter: `None` when absent or blank (every media), else the ids given. A value
+/// that isn't an id matches nothing, as the PHP twin's `whereIn` with the raw values does, so
+/// `--ids=abc` never widens to every media.
+fn ids(value: Option<&str>) -> Option<Vec<i64>> {
+    let given: Vec<&str> = value
         .unwrap_or_default()
         .split(',')
-        .filter_map(|id| id.trim().parse().ok())
-        .collect()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .collect();
+    if given.is_empty() {
+        return None;
+    }
+    Some(given.into_iter().filter_map(|id| id.parse().ok()).collect())
 }
 
 /// The media a command works on, a chunk at a time after `after`; trashed rows only `with_trashed`
 /// (the PHP twin's soft-delete scope: only `media:backfill-variant-sizes` reads them).
 async fn chunk(
     model: Option<&str>,
-    ids: &[i64],
+    ids: Option<&[i64]>,
     after: i64,
     size: u64,
     with_trashed: bool,
@@ -30,7 +38,10 @@ async fn chunk(
     if let Some(model) = model.filter(|model| !model.is_empty()) {
         query = query.filter(Media::model_type.eq(model));
     }
-    if !ids.is_empty() {
+    if let Some(ids) = ids {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
         query = query.filter(Media::id.is_in(ids.to_vec()));
     }
     query.order_by(Media::id).limit(size).get().await
@@ -63,7 +74,7 @@ pub async fn regenerate(
     let library = crate::media_library().await?;
     let (mut after, mut regenerated) = (0, 0_u64);
     loop {
-        let media = chunk(model.as_deref(), &ids, after, 200, false).await?;
+        let media = chunk(model.as_deref(), ids.as_deref(), after, 200, false).await?;
         let Some(last) = media.last() else { break };
         after = last.id;
         for media in media {
@@ -81,7 +92,7 @@ pub async fn regenerate(
 pub async fn clean(console: &mut Console) -> laravel::Result<()> {
     let (mut after, mut removed) = (0, 0_u64);
     loop {
-        let media = chunk(None, &[], after, 200, false).await?;
+        let media = chunk(None, None, after, 200, false).await?;
         let Some(last) = media.last() else { break };
         after = last.id;
         for media in &media {
@@ -187,7 +198,7 @@ pub async fn verify(
     let library = crate::media_library().await?;
     let (mut after, mut checked, mut missing, mut mismatched) = (0, 0_u64, 0_u64, 0_u64);
     loop {
-        let media = chunk(model.as_deref(), &ids, after, 200, false).await?;
+        let media = chunk(model.as_deref(), ids.as_deref(), after, 200, false).await?;
         let Some(last) = media.last() else { break };
         after = last.id;
         for media in &media {
@@ -245,7 +256,7 @@ pub async fn backfill_variant_sizes(
     let mut total = VariantSizeBackfill::default();
     let mut after = after;
     loop {
-        let media = self::chunk(model.as_deref(), &ids, after, chunk.max(1), true).await?;
+        let media = self::chunk(model.as_deref(), ids.as_deref(), after, chunk.max(1), true).await?;
         let Some(last) = media.last() else { break };
         after = last.id;
         for media in &media {

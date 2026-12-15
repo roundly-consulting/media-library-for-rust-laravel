@@ -46,3 +46,4 @@ All notable changes to `media-library-for-rust-laravel` are documented in this f
 - The fake refuses what the manager refuses.
 - `responsive_widths(None)` no longer panics outside an application: the config ladder is read when the variants are resolved.
 - Adopting a direct upload deletes its staged object only once the adoption commits, so a ticket a host transaction rolls back can be adopted again; a failed adoption or replace deletes the files it wrote.
+- `--ids` on `media:regenerate`, `media:verify` and `media:backfill-variant-sizes` matches nothing when no value is an id, instead of every media.
