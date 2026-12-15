@@ -326,3 +326,64 @@ fn f8_a_prune_grace_past_the_calendar_stops_the_app() {
         .with_envs([("MEDIA_DIRECT_UPLOADS_PRUNE_GRACE", "99999999999")])
         .create();
 }
+
+async fn record_variant(event: Event<VariantHasBeenGenerated>) -> laravel::Result<()> {
+    assert!(
+        event.media.has_generated_variant(&event.variant),
+        "{} isn't on the event's media",
+        event.variant
+    );
+    Ok(())
+}
+
+fn with_a_variant_listener() -> Application {
+    common::configure()
+        .with_events(|events, _| {
+            events.listen_at_dispatch(record_variant);
+        })
+        .create()
+}
+
+// 9: the event's media already holds the variant it announces.
+#[laravel::test(app = with_a_variant_listener)]
+async fn f9_the_variant_event_carries_its_record(_app: Application) -> laravel::Result<()> {
+    storage::fake("public")?;
+    let post = post().await?;
+    let media = library_add(&post).await?;
+    assert!(media.has_generated_variant("thumb"));
+    Ok(())
+}
+
+fn with_queued_variants() -> Application {
+    common::configure()
+        .with_env("MEDIA_QUEUE_VARIANTS_BY_DEFAULT", "true")
+        .create()
+}
+
+// 10: a draft's queued variants wait for its bind, which queues them on the owner; a job for
+// the draft itself would find no owner and render nothing.
+#[laravel::test(app = with_queued_variants)]
+async fn f10_a_drafts_queued_variants_are_queued_when_it_is_bound(_app: Application) -> laravel::Result<()> {
+    storage::fake("public")?;
+    let queue = laravel::queue::fake();
+    let post = post().await?;
+    let library = media_library().await?;
+    let draft = library
+        .add(
+            AddMedia::from_bytes(png(6, 6), "p.png")
+                .to(owner(&post))
+                .to_bucket("gallery")
+                .as_draft(),
+        )
+        .await?;
+    queue.assert_not_pushed::<GenerateVariantsJob>();
+    library
+        .bind_draft(
+            draft.draft_token.as_deref().unwrap_or_default(),
+            owner(&post),
+            "gallery",
+        )
+        .await?;
+    queue.assert_pushed_where::<GenerateVariantsJob>(|job| job.media_id == draft.id);
+    Ok(())
+}

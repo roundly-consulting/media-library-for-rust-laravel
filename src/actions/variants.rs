@@ -50,8 +50,11 @@ impl GenerateVariants {
                     generated.push(variant.name.clone());
                     size += written;
                     freed += freed_one;
+                    // The event's media already holds the record, as the PHP twin's does.
+                    let mut announced = media.clone();
+                    announced.generated_variants = Some(records.clone());
                     VariantHasBeenGenerated {
-                        media: media.clone(),
+                        media: announced,
                         variant: variant.name.clone(),
                         size: written,
                         freed_bytes: freed_one,
@@ -175,7 +178,8 @@ impl DispatchVariants {
         if !now.is_empty() {
             media = GenerateVariants::new().execute(media, &now, true).await?;
         }
-        if !queued.is_empty() {
+        // A draft has no owner for the job to resolve its variants on: binding it queues them.
+        if !queued.is_empty() && !media.is_draft() {
             let job = GenerateVariantsJob {
                 media_id: media.id,
                 variant_names: queued.into_iter().map(|variant| variant.name).collect(),
