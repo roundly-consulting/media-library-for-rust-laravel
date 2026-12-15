@@ -9,6 +9,10 @@ use package_toolkit_for_rust_laravel::config::{ConfigError, Ranged};
 
 use crate::data::Visibility;
 
+/// The longest a minutes setting may be: 100 years. Each one is added to the current time, and a
+/// longer span overflows the calendar and panics.
+pub const MAX_MINUTES: i64 = 52_596_000;
+
 /// Media Library settings, read from the environment.
 ///
 /// Every value is read strictly, as the PHP twin's `MediaConfig` does: a value that isn't set takes
@@ -60,9 +64,9 @@ pub struct MediaConfig {
     #[env("MEDIA_URL_FALLBACK_TO_ORIGINAL", default = false)]
     pub url_fallback_to_original: bool,
 
-    /// Default lifetime of temporary URLs, in minutes, at least 1 (`MEDIA_TEMPORARY_URL_DEFAULT_LIFETIME`).
+    /// Default lifetime of temporary URLs, in minutes, 1 to [`MAX_MINUTES`] (`MEDIA_TEMPORARY_URL_DEFAULT_LIFETIME`).
     #[env("MEDIA_TEMPORARY_URL_DEFAULT_LIFETIME", default = "5")]
-    pub temporary_url_default_lifetime: Ranged<1, { i64::MAX }>,
+    pub temporary_url_default_lifetime: Ranged<1, MAX_MINUTES>,
 
     /// Whether the signed streaming route serves media (`MEDIA_STREAM_ENABLED`).
     #[env("MEDIA_STREAM_ENABLED", default = true)]
@@ -92,9 +96,9 @@ pub struct MediaConfig {
     #[env("MEDIA_DIRECT_UPLOADS_STAGING_DISK")]
     pub direct_uploads_staging_disk: Option<String>,
 
-    /// Minutes a ticket and its signed URL live, at least 1 (`MEDIA_DIRECT_UPLOADS_TTL`).
+    /// Minutes a ticket and its signed URL live, 1 to [`MAX_MINUTES`] (`MEDIA_DIRECT_UPLOADS_TTL`).
     #[env("MEDIA_DIRECT_UPLOADS_TTL", default = "15")]
-    pub direct_uploads_ttl: Ranged<1, { i64::MAX }>,
+    pub direct_uploads_ttl: Ranged<1, MAX_MINUTES>,
 
     /// Pending tickets per owner (or actor), at least 1 (`MEDIA_DIRECT_UPLOADS_MAX_PENDING_PER_OWNER`).
     #[env("MEDIA_DIRECT_UPLOADS_MAX_PENDING_PER_OWNER", default = "20")]
@@ -109,9 +113,10 @@ pub struct MediaConfig {
     #[env("MEDIA_DIRECT_UPLOADS_PROBE_MAX_BYTES", default = "16777216")]
     pub direct_uploads_probe_max_bytes: Ranged<0, { i64::MAX }>,
 
-    /// Minutes after expiry before `media:prune-uploads` clears a ticket (`MEDIA_DIRECT_UPLOADS_PRUNE_GRACE`).
+    /// Minutes after expiry before `media:prune-uploads` clears a ticket, at most [`MAX_MINUTES`]
+    /// (`MEDIA_DIRECT_UPLOADS_PRUNE_GRACE`).
     #[env("MEDIA_DIRECT_UPLOADS_PRUNE_GRACE", default = "60")]
-    pub direct_uploads_prune_grace: Ranged<0, { i64::MAX }>,
+    pub direct_uploads_prune_grace: Ranged<0, MAX_MINUTES>,
 
     /// Prefixes `adopt_from_disk` accepts besides the staging prefix (`MEDIA_DIRECT_UPLOADS_ADOPTABLE_PREFIXES`).
     #[env("MEDIA_DIRECT_UPLOADS_ADOPTABLE_PREFIXES", separator = ",")]
@@ -188,9 +193,9 @@ pub struct MediaConfig {
         .to_vec())]
     pub responsive_widths: Vec<String>,
 
-    /// Minutes before an unbound draft is prunable, at least 1 (`MEDIA_DRAFTS_TTL`).
+    /// Minutes before an unbound draft is prunable, 1 to [`MAX_MINUTES`] (`MEDIA_DRAFTS_TTL`).
     #[env("MEDIA_DRAFTS_TTL", default = "1440")]
-    pub drafts_ttl: Ranged<1, { i64::MAX }>,
+    pub drafts_ttl: Ranged<1, MAX_MINUTES>,
 
     /// Rewrite public URLs onto a CDN host (`MEDIA_CDN_ENABLED`).
     #[env("MEDIA_CDN_ENABLED", default = false)]

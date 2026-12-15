@@ -48,3 +48,4 @@ All notable changes to `media-library-for-rust-laravel` are documented in this f
 - Adopting a direct upload deletes its staged object only once the adoption commits, so a ticket a host transaction rolls back can be adopted again; a failed adoption or replace deletes the files it wrote.
 - `--ids` on `media:regenerate`, `media:verify` and `media:backfill-variant-sizes` matches nothing when no value is an id, instead of every media.
 - `MediaLibraryFake` spends a bound draft's token and dates a draft's expiry, `attach` answers a new media, and the ticket calls run the real checks: the uploads switch, the token's shape, the pending quota, the disk and the adoptable prefixes.
+- The minutes settings (`MEDIA_DRAFTS_TTL`, `MEDIA_DIRECT_UPLOADS_TTL`, `MEDIA_DIRECT_UPLOADS_PRUNE_GRACE`, `MEDIA_TEMPORARY_URL_DEFAULT_LIFETIME`) stop the app at boot past 100 years (`MAX_MINUTES`) instead of panicking when used.

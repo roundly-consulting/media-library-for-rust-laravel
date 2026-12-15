@@ -42,7 +42,9 @@ pub mod support;
 mod variants;
 
 pub use buckets::{HasMedia, MediaBucket, MediaBuckets, ModelDefinition, ModelRegistry};
-pub use config::{ChecksumAlgorithm, DeduplicateScope, ImageDriverName, Limit, MediaConfig, RemoteHeaders};
+pub use config::{
+    ChecksumAlgorithm, DeduplicateScope, ImageDriverName, Limit, MAX_MINUTES, MediaConfig, RemoteHeaders,
+};
 pub use contract::MediaLibraryApi;
 pub use dedup::{DeduplicationScope, GlobalDeduplicationScope, OwnerDeduplicationScope, PathPrefixDeduplicationScope};
 pub use error::{

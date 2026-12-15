@@ -309,3 +309,20 @@ async fn f7_the_fake_refuses_a_ticket_for_a_missing_disk(app: Application) -> la
     );
     Ok(())
 }
+
+// 8: a duration jiff can't add to now stops the app at boot.
+#[test]
+#[should_panic(expected = "MEDIA_DRAFTS_TTL")]
+fn f8_a_draft_ttl_past_the_calendar_stops_the_app() {
+    let _ = common::configure()
+        .with_envs([("MEDIA_DRAFTS_TTL", "99999999999")])
+        .create();
+}
+
+#[test]
+#[should_panic(expected = "MEDIA_DIRECT_UPLOADS_PRUNE_GRACE")]
+fn f8_a_prune_grace_past_the_calendar_stops_the_app() {
+    let _ = common::configure()
+        .with_envs([("MEDIA_DIRECT_UPLOADS_PRUNE_GRACE", "99999999999")])
+        .create();
+}
