@@ -2,8 +2,9 @@
 //! or expiry.
 
 use laravel::model::{Faker, IntoCreate, create, factory, model};
-use laravel::str::{Ulid, Uuid};
+use laravel::str::Uuid;
 use laravel::time::Timestamp;
+use package_toolkit_for_rust_laravel::ulid::LowerUlid;
 
 use crate::data::{DirectUploadStatus, Visibility};
 
@@ -11,8 +12,8 @@ use crate::data::{DirectUploadStatus, Visibility};
 /// serialized.
 #[model(table = "media_uploads")]
 pub struct MediaUpload {
-    /// The key.
-    pub id: Ulid,
+    /// The key: a ULID, stored lower case as PHP's `HasUlids` stores it.
+    pub id: LowerUlid,
     /// sha256 of the bearer token.
     #[serde(skip)]
     pub token_hash: String,

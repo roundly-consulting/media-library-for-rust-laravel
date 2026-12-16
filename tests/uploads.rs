@@ -279,3 +279,28 @@ async fn expired_tickets_and_stale_objects_are_pruned(_app: Application) -> lara
     assert!(matches!(climbing, Err(MediaError::NotAdoptable { .. })), "{climbing:?}");
     Ok(())
 }
+
+// Q28: tickets are keyed lower case, as PHP's `HasUlids` stores them, so a ticket either twin
+// issued is found by its token in the other.
+#[laravel::test(app = create)]
+async fn upload_tickets_are_keyed_by_lower_case_ulids(_app: Application) -> laravel::Result<()> {
+    storage::fake("public")?;
+    let library = media_library().await?;
+    let ticket = library.issue_upload(IssueDirectUpload::new("a.pdf", 64)).await?;
+    let (id, _) = ticket.token.split_once('.').expect("a {ulid}.{secret} token");
+
+    let rows = laravel::db::default_connection()?
+        .query(laravel::db::AssertSqlSafe("select id from media_uploads"))
+        .select()
+        .await?;
+    let stored: String = rows[0].try_get("id")?;
+    assert_eq!(stored, id);
+    assert_eq!(stored, stored.to_ascii_lowercase());
+    assert!(ticket.key.ends_with(&stored), "{}", ticket.key);
+    let upload = media_library_for_rust_laravel::MediaUpload::query()
+        .first()
+        .await?
+        .expect("the ticket");
+    assert_eq!(upload.id.to_string(), stored);
+    Ok(())
+}

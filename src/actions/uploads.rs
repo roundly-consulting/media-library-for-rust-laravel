@@ -7,9 +7,9 @@ use std::collections::BTreeMap;
 
 use futures_util::StreamExt;
 use laravel::model::create;
-use laravel::str::Ulid;
 use laravel::time::{Dates, ToSpan};
 use package_toolkit_for_rust_laravel::reference::ModelRef;
+use package_toolkit_for_rust_laravel::ulid::LowerUlid;
 use subtle::ConstantTimeEq;
 
 use super::add_media::{self, AddMedia};
@@ -37,7 +37,7 @@ async fn find(token: &str) -> Result<MediaUpload, MediaError> {
     let Some((id, secret)) = token.split_once('.') else {
         return Err(MediaError::DirectUploadNotFound);
     };
-    let Ok(id) = id.parse::<Ulid>() else {
+    let Ok(id) = id.parse::<LowerUlid>() else {
         return Err(MediaError::DirectUploadNotFound);
     };
     if secret.is_empty() {
@@ -153,14 +153,14 @@ impl IssueDirectUpload {
         let staging_disk = storage::disk(&staging)?;
         let visibility = super::shared::resolve_visibility(&config, input.visibility, bucket.as_ref());
 
-        let id = laravel::str::ulid();
+        let id = LowerUlid::generate();
         let secret = laravel::str::random(48);
         let expires_at = laravel::now()
             .plus(config.direct_uploads_ttl.get().minutes())
             .timestamp()
             .round(laravel::time::Unit::Second)
             .map_err(laravel::Error::from)?;
-        let path = format!("{}{}", config.staging_prefix(), id.to_string().to_ascii_lowercase());
+        let path = format!("{}{id}", config.staging_prefix());
         let signed = staging_disk
             .temporary_upload_url(&path, expires_at)
             .await
@@ -212,7 +212,7 @@ impl IssueDirectUpload {
         })
         .await?;
         Ok(DirectUpload {
-            token: format!("{}.{secret}", id.to_string().to_ascii_lowercase()),
+            token: format!("{id}.{secret}"),
             method: DirectUploadMethod::Put,
             url: signed.url,
             headers,
@@ -695,7 +695,7 @@ impl AdoptFromDisk {
             disk: source_disk.clone(),
             path: path.clone(),
         };
-        let media = AddMedia::new().execute(add).await?;
+        let media = Box::pin(AddMedia::new().execute(add)).await?;
         if !(media.disk == source_disk && media.original_path() == path) {
             stored_files::delete_after_commit(&media, &source_disk, &path).await?;
         }

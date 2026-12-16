@@ -166,7 +166,11 @@ fn ticket_token(token: &str) -> Result<(), MediaError> {
         return Err(MediaError::DirectUploadsDisabled);
     }
     match token.split_once('.') {
-        Some((id, secret)) if id.parse::<laravel::str::Ulid>().is_ok() && !secret.is_empty() => Ok(()),
+        Some((id, secret))
+            if id.parse::<package_toolkit_for_rust_laravel::ulid::LowerUlid>().is_ok() && !secret.is_empty() =>
+        {
+            Ok(())
+        }
         _ => Err(MediaError::DirectUploadNotFound),
     }
 }
@@ -699,7 +703,7 @@ impl MediaLibraryApi for MediaLibraryFake {
             }
         }
         storage::ensure_disk_exists(&shared::resolve_disk(&config, None, bucket.as_ref()))?;
-        let token = format!("{}.fake", laravel::str::ulid().to_string().to_ascii_lowercase());
+        let token = format!("{}.fake", package_toolkit_for_rust_laravel::ulid::LowerUlid::generate());
         let media_uuid = laravel::str::uuid().to_string();
         if let Ok(mut tickets) = self.tickets.lock() {
             tickets.push(FakeTicket {
