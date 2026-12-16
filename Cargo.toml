@@ -26,7 +26,7 @@ features = ["sqlite"]
 
 [dependencies]
 laravel-rust = { version = "0.3", default-features = false, features = ["database"] }
-package-toolkit-for-rust-laravel = { version = "0.1", path = "../package-toolkit-for-rust-laravel", features = ["database"] }
+package-toolkit-for-rust-laravel = { version = "0.1", features = ["database"] }
 base64 = "0.23"
 bytes = "1"
 futures-util = "0.3"
@@ -52,7 +52,7 @@ url = "2"
 
 [dev-dependencies]
 laravel-rust = { version = "0.3", default-features = false, features = ["database-sqlite"] }
-testing-for-rust-laravel = { version = "0.1", path = "../testing-for-rust-laravel", features = ["schema"] }
+testing-for-rust-laravel = { version = "0.1", features = ["schema"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 
 [lints.rust]
