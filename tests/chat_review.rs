@@ -105,7 +105,7 @@ async fn f3_a_failed_replace_removes_the_file_it_wrote(_app: Application) -> lar
     let media = library.add(AddMedia::from_bytes(b"hello".to_vec(), "a.txt")).await?;
     let before = files_under(&media.directory()).await;
     laravel::db::default_connection()?
-        .query(laravel::db::sqlx::AssertSqlSafe(
+        .query(laravel::db::AssertSqlSafe(
             "create trigger refuse_media_update before update on media begin select raise(abort, 'refused'); end",
         ))
         .statement()

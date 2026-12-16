@@ -2,9 +2,9 @@
 //! `0001_01_01_000001_create_media_uploads_table.php`: one row per presigned upload, from issue
 //! to adoption (or rejection, abort, expiry). No foreign key ties it to `media`.
 
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("media_uploads", |table| {
             table.ulid("id").primary();

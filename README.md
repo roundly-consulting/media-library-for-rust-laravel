@@ -27,7 +27,7 @@ wire formats as its PHP twin, [Media Library for Laravel](https://github.com/rou
 
 ## Installation
 
-Requires Rust 1.99 and Laravel Rust 0.2.
+Requires Rust 1.99 and Laravel Rust 0.3.
 
 ```bash
 cargo add media-library-for-rust-laravel

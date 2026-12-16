@@ -28,6 +28,9 @@ All notable changes to `media-library-for-rust-laravel` are documented in this f
 
 ### Changed
 
+- Builds on Laravel Rust 0.3 (`laravel-rust = "0.3"`): migrations take `Transaction`.
+- `MediaUpload::id` is a `LowerUlid`: tickets are stored and looked up lower case, as PHP's `HasUlids` stores
+  them, so a ticket either twin issued is found by its token.
 - Responsive variants are named `responsive-{width}`, as the PHP twin stores them.
 - `replace` writes the new bytes to a new path and releases the old file and variants after the commit.
 - An owner whose model isn't registered is refused with `UnknownModel`; the unused `DirectUploadCrossDisk` and

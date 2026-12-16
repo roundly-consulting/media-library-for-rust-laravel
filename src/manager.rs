@@ -42,7 +42,7 @@ fn scoped(owner: Option<&ModelRef>, bucket: &str) -> laravel::db::Builder<Media>
 #[async_trait]
 impl MediaLibraryApi for MediaLibraryManager {
     async fn add(&self, add: data::AddMedia) -> Result<Media, MediaError> {
-        AddMedia::new().execute(add).await
+        Box::pin(AddMedia::new().execute(add)).await
     }
 
     async fn attach(&self, media: &Media, owner: Option<ModelRef>, bucket: &str) -> Result<Media, MediaError> {

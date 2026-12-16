@@ -1,9 +1,9 @@
 //! The `media` table, column for column the PHP twin's
 //! `0001_01_01_000000_create_media_table.php`.
 
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("media", |table| {
             table.id();
