@@ -2,6 +2,7 @@
 
 use futures_util::StreamExt;
 use sha2::{Digest, Sha256, Sha384, Sha512, Sha512_256};
+use sha3::{Sha3_256, Sha3_384, Sha3_512};
 use subtle::ConstantTimeEq;
 
 use crate::config::ChecksumAlgorithm;
@@ -13,6 +14,9 @@ pub(crate) enum Hasher {
     Sha384(Sha384),
     Sha512(Sha512),
     Sha512_256(Sha512_256),
+    Sha3_256(Sha3_256),
+    Sha3_384(Sha3_384),
+    Sha3_512(Sha3_512),
 }
 
 impl Hasher {
@@ -22,6 +26,9 @@ impl Hasher {
             ChecksumAlgorithm::Sha384 => Self::Sha384(Sha384::new()),
             ChecksumAlgorithm::Sha512 => Self::Sha512(Sha512::new()),
             ChecksumAlgorithm::Sha512_256 => Self::Sha512_256(Sha512_256::new()),
+            ChecksumAlgorithm::Sha3_256 => Self::Sha3_256(Sha3_256::new()),
+            ChecksumAlgorithm::Sha3_384 => Self::Sha3_384(Sha3_384::new()),
+            ChecksumAlgorithm::Sha3_512 => Self::Sha3_512(Sha3_512::new()),
         }
     }
 
@@ -31,6 +38,9 @@ impl Hasher {
             Self::Sha384(hasher) => hasher.update(bytes),
             Self::Sha512(hasher) => hasher.update(bytes),
             Self::Sha512_256(hasher) => hasher.update(bytes),
+            Self::Sha3_256(hasher) => hasher.update(bytes),
+            Self::Sha3_384(hasher) => hasher.update(bytes),
+            Self::Sha3_512(hasher) => hasher.update(bytes),
         }
     }
 
@@ -40,6 +50,9 @@ impl Hasher {
             Self::Sha384(hasher) => hex::encode(hasher.finalize()),
             Self::Sha512(hasher) => hex::encode(hasher.finalize()),
             Self::Sha512_256(hasher) => hex::encode(hasher.finalize()),
+            Self::Sha3_256(hasher) => hex::encode(hasher.finalize()),
+            Self::Sha3_384(hasher) => hex::encode(hasher.finalize()),
+            Self::Sha3_512(hasher) => hex::encode(hasher.finalize()),
         }
     }
 }

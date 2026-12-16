@@ -7,8 +7,8 @@ use package_toolkit_for_rust_laravel::reference::ModelRef;
 use crate::actions::{
     AbortDirectUpload, AddMedia, AdoptDirectUpload, AdoptFromDisk, AttachMedia, BackfillVariantSizes, BindDraftMedia,
     CopyMedia, DeleteMedia, FetchRemoteUrl, IssueDirectUpload, MeasureStorageUsage, MoveMedia, MoveMediaVariants,
-    PruneDirectUploads, PruneDrafts, RegenerateVariants, ReplaceMedia, RestoreMedia, TrashMedia, VerifyMedia,
-    VetRemoteUrl,
+    PruneDirectUploads, PruneDrafts, RegenerateVariants, ReplaceMedia, RestoreMedia, SweepOrphanFiles, TrashMedia,
+    VerifyMedia, VetRemoteUrl,
 };
 use crate::contract::MediaLibraryApi;
 use crate::data::{
@@ -188,5 +188,9 @@ impl MediaLibraryApi for MediaLibraryManager {
 
     async fn prune_uploads(&self) -> Result<u64, MediaError> {
         PruneDirectUploads::new().execute().await
+    }
+
+    async fn sweep_orphans(&self, sweep: data::OrphanSweep) -> Result<data::OrphanFiles, MediaError> {
+        SweepOrphanFiles::new().execute(sweep).await
     }
 }

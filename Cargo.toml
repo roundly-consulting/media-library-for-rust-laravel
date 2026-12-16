@@ -42,6 +42,8 @@ regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
+# Named exception (owner answer Q2): SHA-3 checksums, as the PHP twin accepts them.
+sha3 = { version = "0.12", default-features = false }
 subtle = "2"
 thiserror = "2"
 tokio = { version = "1", features = ["fs", "io-util", "net", "time"] }

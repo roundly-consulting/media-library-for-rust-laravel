@@ -21,6 +21,10 @@ All notable changes to `media-library-for-rust-laravel` are documented in this f
 - `srcset` and `responsive_image`, the `UrlGenerator` and `DeduplicationScope` seams, and `ModelMedia::delete`.
 - `HasMedia::register_media_buckets_with`: buckets built from the application's settings, in `register`.
 - `RefKey` and `async_trait` are re-exported next to `ModelRef`, so hosts need no toolkit line.
+- SHA-3 checksums (`sha3-256`, `sha3-384`, `sha3-512`), with the same hex as PHP's `hash()`.
+- `sweep_orphans(OrphanSweep)` and `media:clean --orphans {--older-than=} {--disk=} {--dry-run}`: removes
+  files a rolled-back host transaction left under `{uuid}/` directories (Laravel Rust has no after-rollback
+  hook). `media:clean --dry-run` reports the variant pass too.
 
 ### Changed
 

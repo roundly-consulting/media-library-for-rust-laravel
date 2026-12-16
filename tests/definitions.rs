@@ -307,7 +307,7 @@ fn sniffing_checksums_and_extensions() {
         );
         assert_eq!(ChecksumAlgorithm::from_str(algorithm.name()).ok(), Some(algorithm));
     }
-    assert!(ChecksumAlgorithm::from_str("sha3-256").is_err());
+    assert!(ChecksumAlgorithm::from_str("md5").is_err());
     assert!(file_names::extensions_for("image/jpeg").contains(&"jpg".to_owned()));
     assert_eq!(
         file_names::extensions_for("application/x-unknown-thing"),

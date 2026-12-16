@@ -510,11 +510,9 @@ impl From<&str> for DeduplicateScope {
     }
 }
 
-/// The checksum algorithms `MEDIA_CHECKSUM_ALGORITHM` accepts: collision-resistant digests of 256
-/// bits or more, since the checksum is the deduplication key.
-///
-/// The PHP twin also accepts `sha3-256`, `sha3-384` and `sha3-512`; they need a SHA-3 crate that
-/// isn't in Laravel Rust's dependency tree, so this crate refuses them at boot.
+/// The checksum algorithms `MEDIA_CHECKSUM_ALGORITHM` accepts: collision-resistant SHA-2 / SHA-3
+/// digests of 256 bits or more, since the checksum is the deduplication key. The same seven as
+/// the PHP twin, with the same hex output as PHP's `hash()`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ChecksumAlgorithm {
     /// SHA-256 (64 hex characters).
@@ -525,28 +523,46 @@ pub enum ChecksumAlgorithm {
     Sha512,
     /// SHA-512/256 (64 hex characters).
     Sha512_256,
+    /// SHA3-256 (64 hex characters).
+    Sha3_256,
+    /// SHA3-384 (96 hex characters).
+    Sha3_384,
+    /// SHA3-512 (128 hex characters).
+    Sha3_512,
 }
 
 impl ChecksumAlgorithm {
     /// Every supported algorithm.
-    pub const ALL: [Self; 4] = [Self::Sha256, Self::Sha384, Self::Sha512, Self::Sha512_256];
+    pub const ALL: [Self; 7] = [
+        Self::Sha256,
+        Self::Sha384,
+        Self::Sha512,
+        Self::Sha512_256,
+        Self::Sha3_256,
+        Self::Sha3_384,
+        Self::Sha3_512,
+    ];
 
-    /// The name the PHP twin stores in its config: `sha256`, `sha384`, `sha512`, `sha512/256`.
+    /// The name the PHP twin stores in its config: `sha256`, `sha384`, `sha512`, `sha512/256`,
+    /// `sha3-256`, `sha3-384`, `sha3-512`.
     pub const fn name(self) -> &'static str {
         match self {
             Self::Sha256 => "sha256",
             Self::Sha384 => "sha384",
             Self::Sha512 => "sha512",
             Self::Sha512_256 => "sha512/256",
+            Self::Sha3_256 => "sha3-256",
+            Self::Sha3_384 => "sha3-384",
+            Self::Sha3_512 => "sha3-512",
         }
     }
 
     /// The length of the hex digest, as stored in the `checksum` column.
     pub const fn digest_length(self) -> usize {
         match self {
-            Self::Sha256 | Self::Sha512_256 => 64,
-            Self::Sha384 => 96,
-            Self::Sha512 => 128,
+            Self::Sha256 | Self::Sha512_256 | Self::Sha3_256 => 64,
+            Self::Sha384 | Self::Sha3_384 => 96,
+            Self::Sha512 | Self::Sha3_512 => 128,
         }
     }
 }
@@ -565,11 +581,9 @@ impl FromStr for ChecksumAlgorithm {
             .into_iter()
             .find(|algorithm| algorithm.name() == value)
             .ok_or_else(|| {
-                if value.starts_with("sha3-") {
-                    format!("`{value}` needs SHA-3, which this crate doesn't ship yet; use sha256, sha384, sha512 or sha512/256")
-                } else {
-                    format!("expected one of: sha256, sha384, sha512, sha512/256, got `{value}`")
-                }
+                format!(
+                    "expected one of: sha256, sha384, sha512, sha512/256, sha3-256, sha3-384, sha3-512, got `{value}`"
+                )
             })
     }
 }

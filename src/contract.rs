@@ -7,8 +7,8 @@ use package_toolkit_for_rust_laravel::async_trait;
 use package_toolkit_for_rust_laravel::reference::ModelRef;
 
 use crate::data::{
-    AddMedia, Adoption, DirectUpload, FetchOptions, FileSource, Integrity, IssueDirectUpload, MediaTarget,
-    RemoteResponse, StorageUsage, UsageFilter, VariantSizeBackfill, VettedUrl,
+    AddMedia, Adoption, DirectUpload, FetchOptions, FileSource, Integrity, IssueDirectUpload, MediaTarget, OrphanFiles,
+    OrphanSweep, RemoteResponse, StorageUsage, UsageFilter, VariantSizeBackfill, VettedUrl,
 };
 use crate::error::MediaError;
 use crate::handles::ModelMedia;
@@ -127,6 +127,11 @@ pub trait MediaLibraryApi: Send + Sync {
 
     /// Expires stale tickets and deletes leftover staged objects; returns how many.
     async fn prune_uploads(&self) -> Result<u64, MediaError>;
+
+    /// Finds, and unless it's a dry run deletes, files under the library's `{uuid}/` directories
+    /// that no media row records and that are older than the sweep's age: what a rolled-back host
+    /// transaction left behind (Rust only: Laravel Rust has no after-rollback hook).
+    async fn sweep_orphans(&self, sweep: OrphanSweep) -> Result<OrphanFiles, MediaError>;
 
     /// Whether `address` is in the blocked-network table.
     fn is_private_address(&self, address: &str) -> bool {

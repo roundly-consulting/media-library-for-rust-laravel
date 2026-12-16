@@ -3,6 +3,7 @@
 pub(crate) mod add_media;
 mod inspect;
 mod lifecycle;
+mod orphans;
 mod remote;
 pub(crate) mod shared;
 mod uploads;
@@ -16,6 +17,7 @@ pub use lifecycle::{
     AttachMedia, BindDraftMedia, CopyMedia, DeleteMedia, MoveMedia, MoveMediaVariants, PruneDrafts, ReplaceMedia,
     RestoreMedia, TrashMedia,
 };
+pub use orphans::SweepOrphanFiles;
 pub use remote::{FetchRemoteUrl, VetRemoteUrl};
 pub use uploads::{AbortDirectUpload, AdoptDirectUpload, AdoptFromDisk, IssueDirectUpload, PruneDirectUploads};
 pub(crate) use variants::DispatchVariants;

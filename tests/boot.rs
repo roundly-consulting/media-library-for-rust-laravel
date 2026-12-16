@@ -81,7 +81,7 @@ fn a_zero_cap_stops_the_app() {
 #[test]
 #[should_panic(expected = "MEDIA_CHECKSUM_ALGORITHM")]
 fn an_unknown_checksum_algorithm_stops_the_app() {
-    boot_with("MEDIA_CHECKSUM_ALGORITHM", "sha3-256");
+    boot_with("MEDIA_CHECKSUM_ALGORITHM", "md5");
 }
 
 #[test]

@@ -87,23 +87,63 @@ pub async fn regenerate(
     Ok(())
 }
 
-/// Remove orphaned variant files, leaving soft-deleted media untouched.
+/// Remove orphaned variant files, leaving soft-deleted media untouched. With `--orphans`, also
+/// remove files no media row records (Rust only: what a rolled-back host transaction left behind).
 #[command("media:clean")]
-pub async fn clean(console: &mut Console) -> laravel::Result<()> {
+pub async fn clean(
+    /// Also sweep files under the library's `{uuid}/` directories that no media row records.
+    #[arg(long)]
+    orphans: bool,
+    /// With `--orphans`: only files last modified at least this many minutes ago.
+    #[arg(long, default_value_t = crate::data::ORPHAN_MIN_AGE_MINUTES)]
+    older_than: u64,
+    /// With `--orphans`: comma-separated disks to sweep (default: every library disk).
+    #[arg(long)]
+    disk: Option<String>,
+    /// Report what would be removed, remove nothing.
+    #[arg(long)]
+    dry_run: bool,
+    console: &mut Console,
+) -> laravel::Result<()> {
     let (mut after, mut removed) = (0, 0_u64);
     loop {
         let media = chunk(None, None, after, 200, false).await?;
         let Some(last) = media.last() else { break };
         after = last.id;
         for media in &media {
-            removed += clean_variants(media).await?;
+            removed += clean_variants(media, dry_run).await?;
         }
     }
-    console.info(format!("Removed {removed} orphaned variant file(s)."));
+    let verb = if dry_run { "Would remove" } else { "Removed" };
+    console.info(format!("{verb} {removed} orphaned variant file(s)."));
+    if orphans {
+        let mut sweep = crate::data::OrphanSweep::new().older_than(older_than);
+        let disks: Vec<String> = disk
+            .unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .filter(|disk| !disk.is_empty())
+            .map(str::to_owned)
+            .collect();
+        if !disks.is_empty() {
+            sweep = sweep.on_disks(disks);
+        }
+        if dry_run {
+            sweep = sweep.dry_run();
+        }
+        let swept = crate::media_library().await?.sweep_orphans(sweep).await?;
+        for file in &swept.files {
+            console.line(format!("{}:{}", file.disk, file.path));
+        }
+        console.info(format!(
+            "{verb} {} orphaned file(s) older than {older_than} minute(s).",
+            swept.files.len()
+        ));
+    }
     Ok(())
 }
 
-async fn clean_variants(media: &Media) -> laravel::Result<u64> {
+async fn clean_variants(media: &Media, dry_run: bool) -> laravel::Result<u64> {
     let directory = media.variants_directory().trim_end_matches('/').to_owned();
     let mut disks = vec![media.variants_disk.clone().unwrap_or_else(|| media.disk.clone())];
     for (_, record) in media.generated_variant_records() {
@@ -132,7 +172,9 @@ async fn clean_variants(media: &Media) -> laravel::Result<u64> {
         }
         for file in candidates {
             if !stored_files::is_referenced_by_others(&disk, &file, None).await? {
-                stored_files::delete_quietly(&disk, &file).await;
+                if !dry_run {
+                    stored_files::delete_quietly(&disk, &file).await;
+                }
                 removed += 1;
             }
         }

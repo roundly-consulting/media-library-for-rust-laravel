@@ -579,6 +579,17 @@ impl ModelRegistry {
     pub fn morphs(&self) -> Vec<&'static str> {
         self.models.keys().copied().collect()
     }
+
+    /// Every disk a registered bucket names for its originals or variants.
+    pub(crate) fn bucket_disks(&self) -> Vec<String> {
+        self.models
+            .values()
+            .flat_map(|definition| definition.buckets.all())
+            .flat_map(|bucket| [bucket.disk(), bucket.variants_disk()])
+            .flatten()
+            .map(str::to_owned)
+            .collect()
+    }
 }
 
 /// The registry in the container (empty when the provider registered none).

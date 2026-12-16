@@ -138,6 +138,85 @@ pub struct VariantSizeBackfill {
     pub unreadable: Vec<String>,
 }
 
+/// The default age a file must reach before the orphan sweep removes it: a day, so an add still
+/// inside an open host transaction is never taken for an orphan.
+pub const ORPHAN_MIN_AGE_MINUTES: u64 = 1440;
+
+/// What [`sweep_orphans`](crate::MediaLibraryApi::sweep_orphans) sweeps (Rust only): files under
+/// the library's `{uuid}/` directories that no media row records, such as the file an add, a
+/// `replace` or an adoption stored before its host transaction rolled back. Laravel Rust has no
+/// after-rollback hook to delete it then (the PHP twin deletes it on rollback).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OrphanSweep {
+    /// The disks to sweep; empty means the configured disks plus every disk a media row uses.
+    pub disks: Vec<String>,
+    /// Only files last modified at least this many minutes ago go.
+    pub older_than_minutes: u64,
+    /// Report what would go, delete nothing.
+    pub dry_run: bool,
+}
+
+impl Default for OrphanSweep {
+    fn default() -> Self {
+        Self {
+            disks: Vec::new(),
+            older_than_minutes: ORPHAN_MIN_AGE_MINUTES,
+            dry_run: false,
+        }
+    }
+}
+
+impl OrphanSweep {
+    /// The default sweep: every library disk, files a day old or older.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Only these disks.
+    #[must_use]
+    pub fn on_disks<I, S>(mut self, disks: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.disks = disks.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// Only files last modified at least `minutes` ago.
+    #[must_use]
+    pub fn older_than(mut self, minutes: u64) -> Self {
+        self.older_than_minutes = minutes;
+        self
+    }
+
+    /// Report, delete nothing.
+    #[must_use]
+    pub fn dry_run(mut self) -> Self {
+        self.dry_run = true;
+        self
+    }
+}
+
+/// One file the orphan sweep found.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrphanFile {
+    /// The disk.
+    pub disk: String,
+    /// The path on it.
+    pub path: String,
+}
+
+/// What [`sweep_orphans`](crate::MediaLibraryApi::sweep_orphans) found, and removed unless it was a
+/// dry run.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct OrphanFiles {
+    /// The orphaned files.
+    pub files: Vec<OrphanFile>,
+    /// Whether nothing was deleted.
+    pub dry_run: bool,
+}
+
 /// A direct upload's state: the `media_uploads.status` column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]

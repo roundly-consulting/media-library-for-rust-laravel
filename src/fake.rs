@@ -117,6 +117,11 @@ pub enum Recorded {
     UploadAborted,
     /// `prune_uploads`.
     UploadsPruned,
+    /// `sweep_orphans`.
+    OrphansSwept {
+        /// Whether it was a dry run.
+        dry_run: bool,
+    },
 }
 
 /// A test double: records every writing call and answers without writing to the database or the
@@ -782,5 +787,16 @@ impl MediaLibraryApi for MediaLibraryFake {
     async fn prune_uploads(&self) -> Result<u64, MediaError> {
         self.record(Recorded::UploadsPruned);
         Ok(0)
+    }
+
+    async fn sweep_orphans(&self, sweep: crate::data::OrphanSweep) -> Result<crate::data::OrphanFiles, MediaError> {
+        for disk in &sweep.disks {
+            crate::support::storage::ensure_disk_exists(disk)?;
+        }
+        self.record(Recorded::OrphansSwept { dry_run: sweep.dry_run });
+        Ok(crate::data::OrphanFiles {
+            files: Vec::new(),
+            dry_run: sweep.dry_run,
+        })
     }
 }
