@@ -167,7 +167,7 @@ fn ticket_token(token: &str) -> Result<(), MediaError> {
     }
     match token.split_once('.') {
         Some((id, secret))
-            if id.parse::<package_toolkit_for_rust_laravel::ulid::LowerUlid>().is_ok() && !secret.is_empty() =>
+            if package_toolkit_for_rust_laravel::ulid::parse_one_case(id).is_some() && !secret.is_empty() =>
         {
             Ok(())
         }
@@ -703,7 +703,7 @@ impl MediaLibraryApi for MediaLibraryFake {
             }
         }
         storage::ensure_disk_exists(&shared::resolve_disk(&config, None, bucket.as_ref()))?;
-        let token = format!("{}.fake", package_toolkit_for_rust_laravel::ulid::LowerUlid::generate());
+        let token = format!("{}.fake", laravel::str::ulid());
         let media_uuid = laravel::str::uuid().to_string();
         if let Ok(mut tickets) = self.tickets.lock() {
             tickets.push(FakeTicket {

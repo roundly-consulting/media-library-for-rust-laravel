@@ -9,7 +9,7 @@ use futures_util::StreamExt;
 use laravel::model::create;
 use laravel::time::{Dates, ToSpan};
 use package_toolkit_for_rust_laravel::reference::ModelRef;
-use package_toolkit_for_rust_laravel::ulid::LowerUlid;
+use package_toolkit_for_rust_laravel::ulid;
 use subtle::ConstantTimeEq;
 
 use super::add_media::{self, AddMedia};
@@ -37,7 +37,8 @@ async fn find(token: &str) -> Result<MediaUpload, MediaError> {
     let Some((id, secret)) = token.split_once('.') else {
         return Err(MediaError::DirectUploadNotFound);
     };
-    let Ok(id) = id.parse::<LowerUlid>() else {
+    // One spelling per case at most, as before 0.2: a mixed-case id names no ticket.
+    let Some(id) = ulid::parse_one_case(id) else {
         return Err(MediaError::DirectUploadNotFound);
     };
     if secret.is_empty() {
@@ -153,7 +154,7 @@ impl IssueDirectUpload {
         let staging_disk = storage::disk(&staging)?;
         let visibility = super::shared::resolve_visibility(&config, input.visibility, bucket.as_ref());
 
-        let id = LowerUlid::generate();
+        let id = laravel::str::ulid();
         let secret = laravel::str::random(48);
         let expires_at = laravel::now()
             .plus(config.direct_uploads_ttl.get().minutes())
