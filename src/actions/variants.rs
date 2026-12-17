@@ -75,6 +75,15 @@ impl GenerateVariants {
             generated_variants: Some(records)
         })
         .await?;
+        // Only what was rendered just now: a rollback of the row's transaction takes these too.
+        let written = generated
+            .iter()
+            .filter_map(|name| {
+                let record = media.generated_variant(name)?;
+                Some((record.disk, media.variant_path(name)?))
+            })
+            .collect();
+        stored_files::delete_after_rollback(&media, written).await?;
         VariantsHaveBeenGenerated {
             media: media.clone(),
             variants: generated,

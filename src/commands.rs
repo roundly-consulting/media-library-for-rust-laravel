@@ -88,7 +88,7 @@ pub async fn regenerate(
 }
 
 /// Remove orphaned variant files, leaving soft-deleted media untouched. With `--orphans`, also
-/// remove files no media row records (Rust only: what a rolled-back host transaction left behind).
+/// remove files no media row records (Rust only: what a rolled-back host transaction's cleanup missed).
 #[command("media:clean")]
 pub async fn clean(
     /// Also sweep files under the library's `{uuid}/` directories that no media row records.

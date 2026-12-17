@@ -130,7 +130,8 @@ pub trait MediaLibraryApi: Send + Sync {
 
     /// Finds, and unless it's a dry run deletes, files under the library's `{uuid}/` directories
     /// that no media row records and that are older than the sweep's age: what a rolled-back host
-    /// transaction left behind (Rust only: Laravel Rust has no after-rollback hook).
+    /// transaction left behind when its cleanup couldn't run (Rust only: the cleanup runs in the
+    /// background once the rollback is known, so a process exit or an unknown outcome skips it).
     async fn sweep_orphans(&self, sweep: OrphanSweep) -> Result<OrphanFiles, MediaError>;
 
     /// Whether `address` is in the blocked-network table.

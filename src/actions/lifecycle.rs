@@ -568,6 +568,8 @@ impl ReplaceMedia {
                 if let Ok(mut written) = written.lock() {
                     *written = Some((candidate.disk.clone(), target.clone()));
                 }
+                // A host's rollback restores the old row: the new bytes go then.
+                stored_files::delete_after_rollback(&candidate, vec![(candidate.disk.clone(), target.clone())]).await?;
                 target
             };
             update!(locked {

@@ -3,8 +3,9 @@
 use futures_util::StreamExt;
 use laravel::db;
 
+use crate::data::DirectUploadStatus;
 use crate::error::MediaError;
-use crate::models::Media;
+use crate::models::{Media, MediaUpload};
 
 /// Whether another row (trashed rows included) points at `disk:path`.
 pub(crate) async fn is_referenced_by_others(disk: &str, path: &str, except: Option<i64>) -> Result<bool, MediaError> {
@@ -51,6 +52,69 @@ pub(crate) async fn delete_after_commit(media: &Media, disk: &str, path: &str) -
     })
     .await?;
     Ok(())
+}
+
+/// Deletes `files`, just written for `media`, should the transaction that saves its row roll the
+/// row back: nothing would point at them any more (the PHP twin's `deleteAfterRollBack`).
+/// Outside a transaction there is nothing to undo, and a commit keeps them.
+///
+/// The observer belongs to a savepoint on the media's own connection, released at once: its
+/// outcome is the row's, whatever other connection's transaction encloses this call. The delete
+/// runs in the background once that outcome is known; an unknown outcome, or a process that
+/// exits first, leaves the files to `media:clean --orphans`.
+pub(crate) async fn delete_after_rollback(media: &Media, files: Vec<(String, String)>) -> Result<(), MediaError> {
+    if files.is_empty() || !db::in_transaction()? {
+        return Ok(());
+    }
+    let observer = db::transaction(async |transaction| Ok(transaction.observe())).await?;
+    let uuid = media.uuid;
+    // Only while the application shuts down is the task refused: the sweep takes the files then.
+    let _ = laravel::task::background(async move {
+        if observer.wait().await == db::TransactionOutcome::RolledBack {
+            Box::pin(release_rolled_back(uuid, files)).await?;
+        }
+        Ok(())
+    });
+    Ok(())
+}
+
+/// Deletes the files a rolled-back write left under media `uuid`, keeping each one a row stores
+/// as its original or the row with that uuid records as a variant.
+///
+/// Locked like the writes that could reuse those paths: an adoption claims its ticket and a
+/// replace locks its row before writing. So a retry either waits for this, or is seen here (its
+/// ticket no longer pending, or its row recording the file) and keeps what it wrote.
+async fn release_rolled_back(uuid: laravel::str::Uuid, files: Vec<(String, String)>) -> Result<(), MediaError> {
+    crate::actions::shared::transaction(async || {
+        let tickets = MediaUpload::query()
+            .filter(MediaUpload::media_uuid.eq(uuid))
+            .lock_for_update()
+            .get()
+            .await?;
+        if tickets
+            .iter()
+            .any(|ticket| ticket.status != DirectUploadStatus::Pending)
+        {
+            return Ok(());
+        }
+        let row = Media::query()
+            .filter(Media::uuid.eq(uuid))
+            .lock_for_update()
+            .first()
+            .await?;
+        for (disk, path) in &files {
+            let recorded = row.as_ref().is_some_and(|media| {
+                media.generated_variant_records().iter().any(|(name, record)| {
+                    &record.disk == disk && media.variant_path(name).as_deref() == Some(path.as_str())
+                })
+            });
+            if !recorded && !is_referenced_by_others(disk, path, None).await? {
+                delete_quietly(disk, path).await;
+            }
+        }
+        Ok(())
+    })
+    .await
 }
 
 /// Deletes the file unless referenced, skipping a file the media still records as a variant.

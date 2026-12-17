@@ -6,6 +6,13 @@ All notable changes to `media-library-for-rust-laravel` are documented in this f
 
 ## Unreleased
 
+### Added
+
+- Files an add, a `replace` or an adoption wrote inside a host transaction that rolls back are deleted
+  once the rollback is known, as in the PHP twin (Laravel Rust 0.4's transaction observers; the delete
+  runs in the background). `media:clean --orphans` stays for what that cleanup misses: a process that
+  exits first, or a transaction whose outcome is unknown.
+
 ### Changed
 
 - Builds on Laravel Rust 0.4 (`laravel-rust = "0.4"`) and package-toolkit 0.2.

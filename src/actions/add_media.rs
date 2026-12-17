@@ -288,13 +288,17 @@ impl AddMedia {
             let path = stored_files::free_path(&media, &disk, None).await?;
             storage::write(&disk, &path, file.bytes.clone()).await?;
             media.path = Some(path.clone());
-            match insert(media, Some(path.clone())).await {
+            let media = match insert(media, Some(path.clone())).await {
                 Ok(media) => media,
                 Err(error) => {
                     stored_files::delete_quietly(&disk, &path).await;
                     return Err(error);
                 }
-            }
+            };
+            // A host's transaction can still roll the row back. A shared original stays: its
+            // other referrer still points at it.
+            stored_files::delete_after_rollback(&media, vec![(disk.clone(), path)]).await?;
+            media
         };
 
         if let Some(owner) = row_owner {

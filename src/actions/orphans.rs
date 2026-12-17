@@ -1,8 +1,10 @@
 //! `SweepOrphanFiles` (Rust only): the files a rolled-back host transaction left behind.
 //!
-//! Laravel Rust has `db::after_commit` but no after-rollback hook, so a file an add, a `replace`
-//! or an adoption stored inside a host transaction that later rolls back stays on its disk with
-//! no row recording it. The PHP twin deletes it on rollback; here this sweep removes it later.
+//! A file an add, a `replace` or an adoption stored inside a host transaction that later rolls
+//! back is deleted once the rollback is known, as in the PHP twin, but from a background task
+//! (Laravel Rust's transaction observers have no synchronous rollback hook). When the process
+//! exits first, or the transaction's outcome is unknown, the file stays with no row recording it,
+//! and this sweep removes it later.
 
 use futures_util::StreamExt;
 use laravel::str::Uuid;

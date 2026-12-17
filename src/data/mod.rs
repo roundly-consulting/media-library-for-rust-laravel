@@ -144,8 +144,8 @@ pub const ORPHAN_MIN_AGE_MINUTES: u64 = 1440;
 
 /// What [`sweep_orphans`](crate::MediaLibraryApi::sweep_orphans) sweeps (Rust only): files under
 /// the library's `{uuid}/` directories that no media row records, such as the file an add, a
-/// `replace` or an adoption stored before its host transaction rolled back. Laravel Rust has no
-/// after-rollback hook to delete it then (the PHP twin deletes it on rollback).
+/// `replace` or an adoption stored before its host transaction rolled back, when the background
+/// cleanup that deletes it then didn't run (the process exited first, or the outcome is unknown).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrphanSweep {
     /// The disks to sweep; empty means the configured disks plus every disk a media row uses.

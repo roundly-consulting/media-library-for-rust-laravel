@@ -75,32 +75,23 @@ async fn a_sha3_checksum_boots_records_and_verifies(app: Application) -> laravel
     Ok(())
 }
 
-/// Adds a file inside a host transaction that then rolls back: the file stays, no row does.
-async fn rolled_back_add(post: &common::Post) -> laravel::Result<String> {
-    let mut stored = String::new();
-    let rolled_back: laravel::Result<()> = laravel::db::transaction(async |_| {
-        let media = media_library()
-            .await?
-            .add(AddMedia::from_bytes(png(6, 6), "lost.png").to(owner(post)))
-            .await?;
-        stored = media.original_path();
-        Err(laravel::Error::msg("the host rolls back"))
-    })
-    .await;
-    assert!(rolled_back.is_err());
-    assert!(stored.ends_with("/lost.png"), "{stored}");
+/// A file under a media-uuid directory no row records: what a rolled-back add leaves when the
+/// process exits before its cleanup runs, or the transaction's outcome is unknown.
+async fn orphan_file() -> laravel::Result<String> {
+    let stored = format!("{}/lost.png", laravel::str::uuid());
+    storage::disk("public")?.put(&stored, png(6, 6)).await?;
     Ok(stored)
 }
 
 #[laravel::test(app = common::create)]
-async fn a_rolled_back_add_leaves_a_file_the_sweep_removes_once_old(app: Application) -> laravel::Result<()> {
+async fn a_file_a_rollback_left_behind_is_swept_once_old(app: Application) -> laravel::Result<()> {
     let disk = storage::fake("public")?;
     let post = post().await?;
     let kept = media_library()
         .await?
         .add(AddMedia::from_bytes(png(8, 8), "kept.png").to(owner(&post)))
         .await?;
-    let orphan = rolled_back_add(&post).await?;
+    let orphan = orphan_file().await?;
     disk.assert_exists(&orphan).await;
     // A stray file in a live media's own directory (a rolled-back replace) is an orphan too.
     let stray = format!("{}abc123/old.png", kept.directory());
@@ -206,8 +197,7 @@ async fn the_fake_records_a_sweep_and_deletes_nothing(app: Application) -> larav
     use media_library_for_rust_laravel::{MediaLibraryApi, MediaLibraryFake, Recorded};
 
     let disk = storage::fake("public")?;
-    let post = post().await?;
-    let orphan = rolled_back_add(&post).await?;
+    let orphan = orphan_file().await?;
     let fake = Arc::new(MediaLibraryFake::default());
     app.swap_as(fake.clone() as Arc<dyn MediaLibraryApi>);
     app.travel(2.days());
@@ -237,8 +227,7 @@ async fn the_fake_records_a_sweep_and_deletes_nothing(app: Application) -> larav
 #[laravel::test(app = common::create)]
 async fn the_command_sweeps_only_the_disks_named(app: Application) -> laravel::Result<()> {
     let disk = storage::fake("public")?;
-    let post = post().await?;
-    let orphan = rolled_back_add(&post).await?;
+    let orphan = orphan_file().await?;
     app.travel(2.days());
     app.command("media:clean --orphans --disk=local")
         .await
