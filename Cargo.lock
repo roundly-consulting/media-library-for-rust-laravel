@@ -2699,6 +2699,8 @@ checksum = "7e036b411754132fd6b74e94b74e9a13c5cf606fa93d1885c35860d3060820b1"
 [[package]]
 name = "package-toolkit-for-rust-laravel"
 version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "942959d36ce2c9f6c26aa9d1dbf740f7dc6efb9966b1cd1096f84d03e648a447"
 dependencies = [
  "async-trait",
  "laravel-rust",
@@ -2909,9 +2911,9 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
 name = "rand"
-version = "0.10.4"
+version = "0.10.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8f6fa277c67e6ea590466f04c3fe82cb509f0864fe470643e5570de9514a9b11"
+checksum = "c3c39e495a89562f371647a166266ac5e2e5e1734a9961edbf41222eab2697d7"
 dependencies = [
  "chacha20",
  "getrandom 0.4.3",
@@ -3559,6 +3561,8 @@ dependencies = [
 [[package]]
 name = "testing-for-rust-laravel"
 version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "19f3cbcd984476d10a872b6bc0df5313503652bf38c1181b2f50d3c2af6529b4"
 dependencies = [
  "laravel-rust",
  "proc-macro2",
@@ -4598,235 +4602,3 @@ checksum = "27bc9d5b815bc103f142aa054f561d9187d191692ec7c2d1e2b4737f8dbd7296"
 dependencies = [
  "zune-core",
 ]
-
-[[patch.unused]]
-name = "addresses-for-rust-laravel"
-version = "0.2.0"
-
-[[patch.unused]]
-name = "advertisements-for-rust-laravel"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "alerts-for-rust-laravel"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "appointments-for-rust-laravel"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "approvals-for-rust-laravel"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "attributes-for-rust-laravel"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "auth-for-rust-laravel"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "campaigns-for-rust-laravel"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "certificates-for-rust-laravel"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "comments-for-rust-laravel"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "connections-for-rust-laravel"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "contacts-for-rust-laravel"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "coupons-for-rust-laravel"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "credits-for-rust-laravel"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "crypto-for-rust-laravel"
-version = "0.2.0"
-
-[[patch.unused]]
-name = "enums-for-rust-laravel"
-version = "0.2.0"
-
-[[patch.unused]]
-name = "enums-for-rust-laravel-macros"
-version = "0.2.0"
-
-[[patch.unused]]
-name = "events-for-rust-laravel"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "forms-for-rust-laravel"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "geolocation-for-rust-laravel"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "git-for-rust-laravel"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "google-places-for-rust-laravel"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "http-client-rate-limits-for-rust-laravel"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "imports-for-rust-laravel"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "jwt-for-rust-laravel"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "kubernetes-api-for-rust-laravel"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "lifecycle-for-rust-laravel"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "likes-for-rust-laravel"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "messages-for-rust-laravel"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "metrics-for-rust-laravel"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "money-for-rust-laravel"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "notifications-for-rust-laravel"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "onboarding-for-rust-laravel"
-version = "0.2.0"
-
-[[patch.unused]]
-name = "opening-hours-for-rust-laravel"
-version = "0.2.0"
-
-[[patch.unused]]
-name = "options-for-rust-laravel"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "passkeys-for-rust-laravel"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "permissions-for-rust-laravel"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "plausible-for-rust-laravel"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "posts-for-rust-laravel"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "purchases-for-rust-laravel"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "qr-for-rust-laravel"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "query-builder-for-rust-laravel"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "refresh-tokens-for-rust-laravel"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "reports-for-rust-laravel"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "requests-for-rust-laravel"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "reviews-for-rust-laravel"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "safe-fetch-for-rust-laravel"
-version = "0.2.0"
-
-[[patch.unused]]
-name = "sentinel-for-rust-laravel"
-version = "0.2.0"
-
-[[patch.unused]]
-name = "shops-for-rust-laravel"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "sluggable-for-rust-laravel"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "tags-for-rust-laravel"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "teams-for-rust-laravel"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "tickets-for-rust-laravel"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "trading-analytics-for-rust-laravel"
-version = "0.2.0"
-
-[[patch.unused]]
-name = "translatable-for-rust-laravel"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "two-factor-for-rust-laravel"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "webhooks-for-rust-laravel"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "workflows-for-rust-laravel"
-version = "0.1.0"
