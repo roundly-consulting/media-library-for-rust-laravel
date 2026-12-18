@@ -35,7 +35,7 @@ idna = "1"
 # Named exception (owner, plan D9): image variants and placeholders. Default features off,
 # jpeg/png/webp/gif only.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
-infer = "0.19"
+infer = "0.22"
 mime_guess = "2"
 rand = "0.10"
 regex = "1"
